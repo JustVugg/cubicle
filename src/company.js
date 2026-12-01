@@ -518,6 +518,7 @@ export class Company extends EventEmitter {
     if (!e || !body) return;
     if (e.pending.length) { e.pending = []; this.log(id, { kind: 'note', text: 'You moved on without answering the permission request.' }); }
     this.log(id, { kind: 'you', text: body });
+    if (e.doing && e.doing.what !== 'desk' && Date.now() - e.doing.t < 600000) e.doing.t = Date.now(); // still out together: talking keeps it going
     const invite = body.length < 160 && (INVITES.find(([re]) => re.test(body)) || [])[1];
     this.enqueue(e, { from: 'you', prompt: `The founder has walked up to your desk and says to you:\n${body}`
       + (invite ? `\n\n(The founder is asking you to come along, in person, on the campus. You can: you have a body here. If you say yes, the last line of your reply must be exactly "DO: ${invite}", and then you really get up and go with them. Do not offer to stay behind and take notes.)` : '') });
@@ -666,6 +667,7 @@ export class Company extends EventEmitter {
     const before = { status: e.status, activity: e.activity };
     e.status = 'working'; e.activity = task.meeting ? 'In the meeting room' : 'Thinking';
     if (!task.meeting) e.check = null; // whatever was checked is about to change
+    if (task.taskId || task.reviewOf || task.meeting) e.doing = null; // real work, or a meeting: back inside
     this.changed();
     const quiet = task.meeting || e.role === 'secretary'; // their words are tidied before anyone sees them
     const said = [];

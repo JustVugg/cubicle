@@ -747,9 +747,10 @@
         // `lively` is for the pictures on the landing page, where the campus should be busy at a glance.
         const idleFor = now - npc.idleSince, due = this.opts.lively ? 1200 + npc.seat * 500 : npc.breakIn;
         // What they decided to do themselves (a ride with you, a coffee, a game): it holds for a few minutes, or until there is work.
-        const doing = npc.doing && npc.status !== 'working' && !place && Date.now() - npc.doing.t < 240000 ? npc.doing.what : null;
+        // Talking to them while you are out does not send them back: answering you is not "work at the desk".
+        const doing = npc.doing && !place && Date.now() - npc.doing.t < 600000 ? npc.doing.what : null;
         const game = { volleyball: 'v', 'ping-pong': 'p', basketball: 'b' }[doing] || null;
-        const wantsBreak = !place && npc.status !== 'working' && (game ? true : npc.status === 'idle' && seat.kind !== 'reception' && idleFor > due && (this.opts.lively || idleFor < due + npc.breakFor));
+        const wantsBreak = !place && (game ? true : npc.status !== 'working' && npc.status === 'idle' && seat.kind !== 'reception' && idleFor > due && (this.opts.lively || idleFor < due + npc.breakFor));
         const leaveSpot = () => { this.spotTaken.delete(npc.spot); npc.spot = -1; };
         const home = () => { npc.path = findPath({ x: npc.tx, y: npc.ty }, seat, seat) || []; npc.state = 'toDesk'; npc.riding = false; leaveSpot(); };
         if (doing === 'ride' || doing === 'walk' || doing === 'coffee') {
