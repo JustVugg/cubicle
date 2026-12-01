@@ -339,6 +339,7 @@ window.Cubicle.connect().then(function (source) {
         fact('you two', b.games ? `${b.games} game${b.games === 1 ? '' : 's'} on the campus: ${b.won} to ${e.name}, ${b.lost} to you` : 'no games together yet')),
       h('div', { class: 'quick flat' }, ['How are you today?', 'What did you do at the weekend?', 'What do you really think of the project?'].map((q) => h('button', { class: 'chipbtn', type: 'button', onclick: () => ask(q) }, q))),
       h('button', { class: 'link', type: 'button', onclick: () => { source.update(e.id, { soul: C.makeSoul(Math.floor(Math.random() * 1e9)) }); } }, 'someone else entirely: deal again'),
+      source.afresh ? h('button', { class: 'link', type: 'button', title: 'They forget the conversation so far. Their work, their branch and the handbook stay.', onclick: () => { source.afresh(e.id); ui.tab = 'chat'; renderPanel(); } }, 'start the conversation again with a clear head') : null,
       source.demo ? null : h('small', { class: 'muted' }, `${e.name} knows all this about themselves and it shows in how they write. Talking is one request, like any message.`))];
   }
 

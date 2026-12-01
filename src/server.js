@@ -77,6 +77,7 @@ export async function start({ port = 4747, data = path.join(os.homedir(), '.cubi
     '/api/meeting/slide': (b) => company.slide(b.step),
     '/api/meeting/say': (b) => company.sayInRoom(b.text, b.to),
     '/api/staff/played': (b) => company.played(b),
+    '/api/staff/afresh': (b) => company.afresh(b.id),
     '/api/staff/check': (b) => { company.check(b.id); }, // answers at once: the result arrives with the state
     '/api/tasks/add': (b) => company.addTask(b),
     '/api/tasks/move': (b) => company.moveTask(b),

@@ -41,6 +41,9 @@ const LIMIT = /rate.?limit|usage limit|quota|limit reached|too many requests|\b4
 const today = () => new Date().toISOString().slice(0, 10);
 /** What someone said, without the lines that are instructions to Cubicle. */
 const tidy = (words) => beforeSlides(words).split('\n').filter((l) => !/^\s*(ASK\s+[^:\n]{1,40}:|NOTE:|PROPOSE:|DO:|HANDBOOK\s*$)/.test(l)).join('\n').trim().replace(/^QUESTION:\s*/gm, '');
+// What an invitation from the founder sounds like, in the languages we have seen them use, and where it leads.
+const INVITES = [[/\b(bici|bike|biking|pedal\w*|ride)\b/i, 'ride'], [/\b(caff[eè]|coffee|espresso)\b/i, 'coffee'], [/ping.?pong|table tennis/i, 'ping-pong'], [/\b(pallavolo|volley\w*)\b/i, 'volleyball'], [/\b(basket\w*|canestro|hoops)\b/i, 'basketball'],
+  [/\b(passeggiata|due passi|walk|un po'? d'?aria|un p[oò] di aria|usciamo|vieni con me|come with me|fresh air)\b/i, 'walk']];
 const CAMPUS = ['ride', 'walk', 'coffee', 'volleyball', 'ping-pong', 'basketball', 'desk'];
 
 /** Ways to check a project that it already offers: its tests, its build. Nothing is invented. */
@@ -515,7 +518,18 @@ export class Company extends EventEmitter {
     if (!e || !body) return;
     if (e.pending.length) { e.pending = []; this.log(id, { kind: 'note', text: 'You moved on without answering the permission request.' }); }
     this.log(id, { kind: 'you', text: body });
-    this.enqueue(e, { prompt: body, from: 'you' });
+    const invite = body.length < 160 && (INVITES.find(([re]) => re.test(body)) || [])[1];
+    this.enqueue(e, { from: 'you', prompt: `The founder has walked up to your desk and says to you:\n${body}`
+      + (invite ? `\n\n(The founder is asking you to come along, in person, on the campus. You can: you have a body here. If you say yes, the last line of your reply must be exactly "DO: ${invite}", and then you really get up and go with them. Do not offer to stay behind and take notes.)` : '') });
+  }
+
+  /** Forget the conversation so far and start again: same person, same branch, same handbook. For when a long talk has gone stale. */
+  afresh(id) {
+    const e = this.get(id);
+    if (!e || e.status === 'working') return;
+    Object.assign(e, { sessionId: null, told: null, allowed: [], pending: [], question: null, status: 'idle', activity: '' });
+    this.log(id, { kind: 'note', text: `${e.name} starts again with a clear head: the conversation so far is put away. Their work, their branch and the handbook stay.` });
+    this.save(); this.changed();
   }
 
   read(id) {
@@ -620,7 +634,7 @@ export class Company extends EventEmitter {
     if (this.handbook.trim()) lines.push('The company handbook, which everyone here shares:', this.handbook.trim().slice(0, 3500));
     lines.push(`${co.name} is a place, and in it you are a person with a body: you sit at a desk on a campus with a lawn, company bikes, a coffee kiosk and courts for volleyball, ping-pong and basketball, and you can get up and use all of it. The founder walks around the same campus.`,
       'So never answer as an assistant or a program, never say that you cannot do something physical here, and do not offer to "organise" or "plan" what you are simply being invited to do. Only if the founder sincerely asks whether you are an AI, say plainly that you are, in one line, and that on this campus you are this person all the same; then carry on as before.',
-      'A few words like "bike ride?", "coffee?", "a game of ping-pong?" are the founder inviting you, you and them, now. Answer like a colleague would, in a line: yes gladly, or not now and why (you are in the middle of something, you do not feel like it). If you go, end your reply with one of these lines and you really get up and go:',
+      'A few words like "bike ride?", "coffee?", "let us get some air", "a game of ping-pong?" are the founder inviting you, you and them, now. Say yes far more often than no: work can wait ten minutes, and the founder is asking. Answer like a colleague would, in a line, and when you go, end your reply with one of these lines and you really get up and go:',
       'DO: ride (a bike ride with the founder) | DO: walk (walk along with them) | DO: coffee | DO: volleyball | DO: ping-pong | DO: basketball | DO: desk (back to work)',
       'Have initiative. If something is unclear, or you would have to guess what the founder wants, do not guess: ask them, with a last line of this form, and stop there:', 'QUESTION: <one clear question>',
       'And when you see something worth doing that nobody asked for (a bug, a risk, the obvious next step), propose it with a line of this form; it goes on the board for the founder to accept:', 'PROPOSE: <the task, in one line>');
@@ -658,7 +672,9 @@ export class Company extends EventEmitter {
     let res = null, failure = null;
     try {
       res = await ENGINES[e.engine].run({
-        prompt: task.prompt, cwd: this.folderOf(e), home: this.dir, model: e.model, permission: task.meeting || e.role === 'secretary' ? 'ask' : e.permission,
+        // A long conversation pulls harder than standing instructions: when who they are has changed, say so in the turn itself.
+        prompt: (e.sessionId && e.told && e.told !== mark ? 'A word from the company before the founder speaks: who you are here has been set out again in your instructions. Read it as if for the first time. Anything you said earlier in this conversation that goes against it (for instance that you are only an assistant, or that you cannot get up from your desk) was a mistake and no longer holds; do not repeat it and do not apologise for it.\n\n' : '') + task.prompt,
+        cwd: this.folderOf(e), home: this.dir, model: e.model, permission: task.meeting || e.role === 'secretary' ? 'ask' : e.permission,
         sessionId: e.sessionId, system, remind: !ENGINES[e.engine].standing && e.told !== mark, allowed: [...this.houseRules(e), ...e.allowed, ...(task.allowed || [])], signal: ctl.signal,
         onEvent: (ev) => {
           if (ev.type === 'text') { said.push(ev.text); const words = tidy(ev.text); if (!quiet && words) this.log(e.id, { kind: 'agent', text: words }); }
