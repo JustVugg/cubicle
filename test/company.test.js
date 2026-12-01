@@ -1,0 +1,281 @@
+// The server, end to end, with engines that are scripted instead of real:
+// no subscription is touched. Run with: npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { Company } from '../src/company.js';
+import { ENGINES } from '../src/engines.js';
+import { runLocal } from '../src/local.js';
+import { start } from '../src/server.js';
+import { capture, runLines } from '../src/proc.js';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 4000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await wait(15); } };
+const nameIn = (o) => o.system.match(/You are (\w+)/)[1];
+
+/** A company in a temporary folder whose engines answer from `script(name, prompt, o)`. */
+async function company(script, staff) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-test-'));
+  const seen = [];
+  const fake = async (o) => { await wait(5); seen.push({ who: nameIn(o), prompt: o.prompt, system: o.system }); const r = await script(nameIn(o), o.prompt, o); if (r instanceof Error) throw r; const out = { sessionId: 's1', text: '', denials: [], ...(typeof r === 'string' ? { text: r } : r) }; if (out.text) o.onEvent({ type: 'text', text: out.text }); return out; };
+  for (const id of Object.keys(ENGINES)) ENGINES[id].run = fake;
+  const c = new Company(dir);
+  c.detected = [{ id: 'claude', name: 'Claude Code', found: true }, { id: 'codex', name: 'Codex', found: true }];
+  await c.create({ name: 'Test Co', logo: {}, engines: {}, project: null, staff: staff || [
+    { seat: 0, name: 'Sofia', role: 'secretary', engine: 'claude' }, { seat: 1, name: 'Ada', role: 'backend', engine: 'claude' },
+    { seat: 2, name: 'Linus', role: 'frontend', engine: 'codex' }, { seat: 3, name: 'Grace', role: 'qa', engine: 'claude' }] });
+  const by = (name) => c.data.employees.find((e) => e.name === name);
+  const quiet = () => until(() => c.data.employees.every((e) => !c.runtime(e.id).running && !c.runtime(e.id).queue.length));
+  return { c, dir, seen, by, quiet, said: (name) => c.transcripts.get(by(name).id).map((t) => `${t.kind}:${t.text}`) };
+}
+
+test('a message gets an answer, and everyone has a branch of their own', async () => {
+  const { c, by, quiet, said } = await company((who) => `${who} here.`);
+  c.send(by('Ada').id, 'hello');
+  await quiet();
+  assert.equal(by('Ada').status, 'needs_you');
+  assert.ok(said('Ada').includes('agent:Ada here.'));
+  assert.equal(by('Ada').branch, 'cubicle/ada');
+  assert.equal(by('Sofia').branch, null);
+  assert.equal(c.state().usage.today.claude, 1);
+});
+
+test('a company is founded once', async () => {
+  const { c } = await company(() => 'ok');
+  await assert.rejects(() => c.create({ name: 'Another' }), /already founded/);
+});
+
+test('a refused command waits for the founder, and carries on when allowed', async () => {
+  let turn = 0;
+  const { c, by, quiet, seen } = await company(() => (turn++ ? 'done after your OK' : { text: 'I need to run it', denials: [{ tool: 'Bash', input: { command: 'npm run migrate' } }] }));
+  c.send(by('Ada').id, 'migrate');
+  await quiet();
+  const ada = by('Ada');
+  assert.equal(ada.status, 'blocked');
+  assert.equal(ada.pending[0].rule, 'Bash(npm run migrate)');
+  c.decide(ada.id, ada.pending[0].id, 'once');
+  await quiet();
+  assert.equal(ada.status, 'needs_you');
+  assert.match(seen[seen.length - 1].prompt, /Allowed: npm run migrate/);
+});
+
+test('stop leaves the person free at once', async () => {
+  const { c, by } = await company((who, p, o) => new Promise((res, rej) => { const no = () => rej(new Error('stopped')); if (o.signal.aborted) no(); else o.signal.addEventListener('abort', no); }));
+  c.send(by('Ada').id, 'a long job');
+  await until(() => by('Ada').status === 'working');
+  c.stop(by('Ada').id);
+  await until(() => by('Ada').status === 'idle');
+});
+
+test('work on a branch can be read, checked and merged; a conflict touches nothing', async () => {
+  const { c, by, quiet } = await company(() => 'ok');
+  const ada = by('Ada'), linus = by('Linus'), project = c.data.company.project;
+  fs.writeFileSync(path.join(ada.worktree, 'README.md'), '# Test Co\nAda was here\n');
+  fs.writeFileSync(path.join(ada.worktree, 'new.txt'), 'one\ntwo\n');
+  fs.writeFileSync(path.join(linus.worktree, 'README.md'), '# Test Co\nLinus was here\n');
+  await c.refreshChanges(ada);
+  assert.deepEqual(ada.changes.map((x) => x.path).sort(), ['README.md', 'new.txt']);
+  assert.match((await c.diff(ada.id, 'README.md')).text, /\+Ada was here/);
+  assert.match((await c.diff(ada.id, 'new.txt')).text, /\+one\n\+two/);
+  assert.equal((await c.diff(ada.id, '../../etc/passwd')).text, '');
+  await c.merge(ada.id);
+  assert.equal(ada.merge.state, 'done');
+  assert.match(fs.readFileSync(path.join(project, 'README.md'), 'utf8'), /Ada was here/);
+  await c.merge(linus.id);
+  assert.equal(linus.merge.state, 'conflict');
+  assert.equal((await capture('git', ['-C', project, 'status', '--porcelain'])).out, '');
+  await quiet();
+});
+
+test('the project\'s own tests run on a branch before it is merged', async () => {
+  const { c, by } = await company(() => 'ok');
+  const ada = by('Ada');
+  assert.deepEqual(c.state().checks, []); // an empty project offers none, and none is invented
+  fs.writeFileSync(path.join(ada.worktree, 'Makefile'), 'test:\n\t@echo all good\n');
+  c.checks = [{ label: 'make test', cmd: ['make', 'test'] }];
+  await c.check(ada.id);
+  assert.equal(ada.check.state, 'pass');
+  assert.match(ada.check.tail, /all good/);
+  fs.writeFileSync(path.join(ada.worktree, 'Makefile'), 'test:\n\t@echo broken; exit 1\n');
+  await c.check(ada.id);
+  assert.equal(ada.check.state, 'fail');
+});
+
+test('the board: a task is done, reviewed by the tester, sent back, approved', async () => {
+  let reviews = 0;
+  const { c, by, quiet, seen } = await company((who, prompt) => {
+    if (/Review a colleague/.test(prompt)) return reviews++ ? 'Fine now.\nVERDICT: APPROVE' : 'The file is empty.\nVERDICT: CHANGES: write the content';
+    return `${who} did it.`;
+  });
+  const id = c.addTask({ title: 'Write the readme', owner: by('Ada').id });
+  await quiet();
+  const t = c.data.tasks.find((x) => x.id === id);
+  assert.equal(t.state, 'review');
+  assert.equal(t.result, 'Ada did it.');
+  assert.deepEqual({ by: t.review.by, state: t.review.state }, { by: by('Grace').id, state: 'changes' });
+  assert.match(t.review.text, /write the content/);
+  c.moveTask({ id, action: 'back' });
+  await quiet();
+  assert.match(seen.find((s) => /sent it back/.test(s.prompt)).prompt, /write the content/);
+  assert.equal(t.review.state, 'approve');
+  c.moveTask({ id, action: 'approve' });
+  assert.equal(t.state, 'done');
+});
+
+test('on their own: a free person takes the next thing on the board', async () => {
+  const { c, by, quiet } = await company((who) => `${who} did it.`);
+  c.data.settings.review = false;
+  const a = c.addTask({ title: 'First thing' }), b = c.addTask({ title: 'Second thing' });
+  assert.equal(c.data.tasks[0].state, 'todo');
+  c.setSettings({ autopilot: true });
+  await quiet();
+  const owners = [a, b].map((id) => c.data.tasks.find((t) => t.id === id).owner);
+  assert.deepEqual(owners.sort(), [by('Ada').id, by('Linus').id].sort()); // never the secretary or the tester
+  assert.ok(c.data.tasks.every((t) => t.state === 'review'));
+});
+
+test('the secretary hands work out, it shows on the board, and the report comes back', async () => {
+  const { c, by, quiet, said } = await company((who) => (who === 'Sofia' ? 'I split it.\nASSIGN Ada: build the API\nASSIGN Nobody: something' : `${who} built it.`));
+  c.data.settings.review = false;
+  c.send(by('Sofia').id, 'we need an API');
+  await quiet();
+  assert.ok(said('Sofia').includes('agent:I split it.'));
+  assert.ok(said('Sofia').some((l) => /report:Ada finished: Ada built it/.test(l)));
+  assert.ok(said('Sofia').some((l) => /Nobody here is called Nobody/.test(l)));
+  assert.equal(c.data.tasks[0].title, 'build the API');
+  assert.equal(c.data.tasks[0].state, 'review');
+});
+
+test('colleagues ask each other, and the answer comes back to the one who asked', async () => {
+  const { c, by, quiet, seen, said } = await company((who, prompt) => {
+    if (who === 'Ada' && /answered your question/.test(prompt)) return 'Thanks, done with port 8080.';
+    if (who === 'Ada') return 'I need one thing.\nASK Linus: which port does the page call?';
+    return 'Port 8080.';
+  });
+  c.send(by('Ada').id, 'wire the API');
+  await quiet();
+  assert.ok(said('Ada').includes('agent:I need one thing.')); // the ASK line itself is not shown
+  assert.ok(said('Ada').some((l) => l === 'tool:asked Linus: which port does the page call?'));
+  assert.match(seen.find((s) => s.who === 'Linus').prompt, /your colleague, asks you:\nwhich port/);
+  assert.ok(said('Ada').includes('agent:Thanks, done with port 8080.'));
+  assert.equal(by('Linus').status, 'idle'); // answering a colleague is not something the founder has to read
+  assert.equal(by('Ada').status, 'needs_you');
+});
+
+test('the handbook: written by the founder and by the team, and told to everyone', async () => {
+  const { c, by, quiet, seen } = await company((who, prompt) => (/first page of the company handbook/.test(prompt) ? 'HANDBOOK\nA tool that counts things.\nRun it with make.' : 'Done.\nNOTE: we deploy on Fridays'));
+  c.askHandbook(by('Ada').id);
+  await quiet();
+  assert.match(c.handbook, /## The project\nA tool that counts things/);
+  c.send(by('Linus').id, 'when do we deploy?');
+  await quiet();
+  assert.match(c.handbook, /- we deploy on Fridays \(Linus, \d{4}-\d\d-\d\d\)/);
+  assert.match(c.handbook, /A tool that counts things/);
+  c.send(by('Grace').id, 'hello');
+  await quiet();
+  assert.match(seen[seen.length - 1].system, /we deploy on Fridays/);
+  assert.equal(fs.readFileSync(c.bookFile, 'utf8'), c.handbook);
+});
+
+test('when the subscription says enough, it is said plainly and nobody on it starts', async () => {
+  let n = 0;
+  const { c, by, quiet, said } = await company(() => (n++ ? 'ok' : new Error('Claude usage limit reached. Try again later.')));
+  c.send(by('Ada').id, 'hello');
+  await quiet();
+  assert.equal(by('Ada').activity, 'The subscription reached its limit');
+  assert.equal(c.state().notices[0].engine, 'claude');
+  c.send(by('Grace').id, 'hello'); // also on Claude Code: waits
+  await wait(60);
+  assert.equal(c.runtime(by('Grace').id).queue.length, 1);
+  c.send(by('Linus').id, 'hello'); // on Codex: goes ahead
+  await until(() => by('Linus').status === 'needs_you');
+  c.notices = {}; c.pump();
+  await quiet();
+  assert.equal(by('Grace').status, 'needs_you');
+  assert.ok(said('Ada').some((l) => /reached its limit/.test(l)));
+});
+
+test('a meeting: everyone hears everything, answers in turn, and does what they took on', async () => {
+  const { c, by, quiet, seen } = await company((who, prompt) => {
+    if (/back at your desk/.test(prompt)) return `${who} checked the build.`;
+    if (/meeting room with the founder/.test(prompt)) return who === 'Sofia' ? 'PASS' : `${who}: on it.\nTODO: ${who} checks the build`;
+    return `${who} reports.`;
+  });
+  c.data.settings.review = false;
+  const ids = ['Sofia', 'Ada', 'Linus'].map((n) => by(n).id);
+  c.startMeeting({ kind: 'meet', title: 'Standup', ids });
+  await quiet();
+  c.sayInRoom('everybody check the build please');
+  await quiet();
+  const log = c.meeting.log.map((l) => (l.who === 'you' ? 'you' : c.get(l.who).name));
+  assert.deepEqual(log, ['Sofia', 'Ada', 'Linus', 'you', 'Ada', 'Linus']); // Sofia had nothing to add
+  assert.match(seen.find((s) => s.who === 'Linus' && /Around the table/.test(s.prompt)).prompt, /Ada: Ada: on it\./); // Linus heard Ada
+  c.sayInRoom('Linus, are you sure?');
+  await quiet();
+  assert.equal(c.meeting.log[c.meeting.log.length - 2].to, by('Linus').id);
+  c.endMeeting();
+  await quiet();
+  assert.deepEqual(c.data.tasks.map((t) => t.state), ['review', 'review']);
+  assert.match(c.data.tasks[0].result, /checked the build/);
+});
+
+test('a presentation at the end of a reply waits in the meeting room', async () => {
+  const { c, by, quiet, said } = await company(() => 'Here it is.\n\nSLIDES: What I did\n# The change\n- one file\n> I changed one file.\n# Next\n- your call\n> Tell me.');
+  c.send(by('Ada').id, 'show me');
+  await quiet();
+  const deck = c.state().decks[0];
+  assert.equal(deck.title, 'What I did');
+  assert.deepEqual(deck.slides.map((s) => s.title), ['The change', 'Next']);
+  assert.ok(said('Ada').includes('agent:Here it is.'));
+  c.startShow(deck.id);
+  assert.equal(c.meeting.presenter, by('Ada').id);
+  c.endMeeting();
+  assert.equal(c.state().decks.length, 0);
+});
+
+test('a local model works with tools, inside its folder, under the same permissions', async () => {
+  const calls = [];
+  const replies = [
+    { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'notes.txt', content: 'hello' }) } }, { id: 'c2', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: '../../outside.txt' }) } }] },
+    { tool_calls: [{ id: 'c3', type: 'function', function: { name: 'run', arguments: JSON.stringify({ command: 'rm -rf build' }) } }] },
+    { content: 'never reached' },
+  ];
+  const server = http.createServer((req, res) => { let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => { calls.push(JSON.parse(body)); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '', ...replies[calls.length - 1] } }] })); }); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-local-')), cwd = path.join(home, 'work');
+  fs.mkdirSync(cwd);
+  const events = [];
+  const out = await runLocal({ base: `http://127.0.0.1:${server.address().port}`, home, cwd, model: 'm', prompt: 'do it', system: 'You are Ada', permission: 'edits', allowed: ['Bash(git status:*)'], onEvent: (e) => events.push(e) });
+  server.closeAllConnections(); server.close();
+  assert.equal(fs.readFileSync(path.join(cwd, 'notes.txt'), 'utf8'), 'hello'); // edits are allowed
+  assert.equal(calls[1].messages.find((m) => m.tool_call_id === 'c2').content, 'That is outside your folder.');
+  assert.deepEqual(out.denials, [{ tool: 'Bash', input: { command: 'rm -rf build' } }]); // a command is the founder's call
+  assert.equal(calls.length, 2); // and it stopped there
+  assert.ok(events.some((e) => e.type === 'tool' && e.text === 'wrote notes.txt'));
+  assert.ok(fs.existsSync(path.join(home, 'local', out.sessionId + '.json'))); // the conversation is kept
+});
+
+test('stopping a program that will not quit', async () => {
+  const ctl = new AbortController(), t0 = Date.now();
+  setTimeout(() => ctl.abort(), 150);
+  await assert.rejects(() => runLines('bash', ['-c', 'trap "" TERM; sleep 30'], { cwd: os.tmpdir(), stdin: '', signal: ctl.signal, onLine() {} }), /stopped/);
+  assert.ok(Date.now() - t0 < 1000);
+});
+
+test('the server only talks to its own page', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-srv-'));
+  const { server, port } = await start({ port: 0, data });
+  const ask = (pathname, opts = {}) => new Promise((resolve) => { const req = http.request({ host: '127.0.0.1', port, path: pathname, method: opts.method || 'GET', headers: { Host: `127.0.0.1:${port}`, ...opts.headers } }, (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve({ code: res.statusCode, body: b, to: res.headers.location })); }); req.end(opts.body); });
+  assert.equal((await ask('/')).to, '/web/');
+  assert.equal((await ask('/web/style.css')).code, 200);
+  assert.equal((await ask('/package.json')).code, 404);
+  assert.equal((await ask('/web/../src/server.js')).code, 404);
+  assert.equal((await ask('/api/state', { headers: { Host: 'evil.example' } })).code, 403);
+  assert.equal((await ask('/api/hire', { method: 'POST', body: '{}', headers: { 'Content-Type': 'text/plain' } })).code, 403);
+  assert.equal((await ask('/api/hire', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Origin: 'http://evil.example' } })).code, 403);
+  assert.equal(JSON.parse((await ask('/api/state')).body).company, null);
+  server.closeAllConnections(); server.close();
+});

@@ -1,0 +1,31 @@
+{
+  "name": "cubicle",
+  "version": "0.1.0",
+  "description": "A campus for your AI staff. Hire agents, give them desks, pick what each one runs on.",
+  "type": "module",
+  "bin": {
+    "cubicle": "bin/cubicle.js"
+  },
+  "scripts": {
+    "start": "node bin/cubicle.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "bin",
+    "src",
+    "web",
+    "site"
+  ],
+  "keywords": [
+    "agents",
+    "claude-code",
+    "codex",
+    "openrouter",
+    "local-llm",
+    "virtual-office"
+  ],
+  "license": "MIT"
+}
