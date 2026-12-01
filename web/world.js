@@ -800,6 +800,10 @@
     talkTile(seat) {
       const npc = this.npcs.get(seat);
       if (this.meetingPlace(seat)) return MEET.founder;
+      if (npc && npc.state === 'errand') { // out and about: stand next to them, wherever they are
+        const p = this.player, next = [[0, 1], [-1, 0], [1, 0], [0, -1]].map(([dx, dy]) => ({ x: npc.tx + dx, y: npc.ty + dy })).filter((q) => isFree(q.x, q.y));
+        return next.sort((a, b) => Math.hypot(a.x - p.tx, a.y - p.ty) - Math.hypot(b.x - p.tx, b.y - p.ty))[0] || { x: npc.tx, y: npc.ty };
+      }
       if (npc && npc.spot >= 0 && npc.state !== 'toDesk') return { x: SPOTS[npc.spot].x, y: SPOTS[npc.spot].y + 1 };
       return deskSpot(seat);
     }
@@ -914,6 +918,12 @@
       return [...this.npcs.values()].filter((n) => n.state === 'break' && n.spot >= 0 && SPOTS[n.spot].game === side);
     }
 
+    /** How many tiles between the founder and whoever belongs to this seat, wherever that person is right now. */
+    awayFrom(seat) {
+      const npc = this.npcs.get(seat), p = this.player, at = npc && npc.state !== 'desk' ? { x: npc.tx, y: npc.ty } : SEATS[seat];
+      return Math.abs(at.x - p.tx) + Math.abs(at.y - p.ty);
+    }
+
     /** Seats of the colleagues who are at a game right now: 'v', 'p' or 'b'. */
     atGame(game) {
       return [...this.npcs.values()].filter((n) => n.state === 'break' && n.spot >= 0 && (SPOTS[n.spot].game || '')[0] === game).map((n) => n.seat);
@@ -994,6 +1004,8 @@
       if (!p.moving) {
         for (let i = 0; i < SEATS.length; i++) { if (this.meetingPlace(i)) continue; const t = this.talkTile(i); if (t.x === p.tx && t.y === p.ty) near = i; }
       }
+      // someone who is out with you can be talked to wherever you are, walking or riding
+      for (const npc of this.npcs.values()) if (npc.state === 'errand' && near === null && Math.abs(npc.tx - p.tx) + Math.abs(npc.ty - p.ty) <= 2) near = npc.seat;
       if (near !== this.near) { this.near = near; this.opts.onNear?.(near); }
       const by = this.bikeAt, atRack = Math.abs(p.ty - RACK.y) <= 1 && p.tx >= RACK.x0 - 1 && p.tx <= RACK.x1 + 1;
       const court = this.playerGame();

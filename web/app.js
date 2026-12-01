@@ -183,7 +183,10 @@ window.Cubicle.connect().then(function (source) {
   function closePanel() { Object.assign(ui, { mode: 'roster', id: null, at: null }); renderPanel(); }
   /** You talk to someone standing at their desk: walk away and the conversation closes behind you. */
   function leftTheDesk() {
-    if (ui.at && (ui.mode === 'employee' || ui.mode === 'hire') && (view.player.tx !== ui.at.x || view.player.ty !== ui.at.y)) closePanel();
+    if (!ui.at || (ui.mode !== 'employee' && ui.mode !== 'hire') || (view.player.tx === ui.at.x && view.player.ty === ui.at.y)) return;
+    const e = ui.mode === 'employee' ? source.get(ui.id) : null;
+    if (e && view.awayFrom(e.seat) <= 3) return; // still next to each other: at the desk, or out for a ride together
+    closePanel();
   }
 
   // -------------------------------------------------------------- top bar
