@@ -20,6 +20,64 @@ window.Cubicle.connect().then(function (source) {
     return el;
   }
   const cap = (text) => h('span', { class: 'cap' }, text);
+  /**
+   * What they write, shown as it was meant: bold, code, lists, headings, links.
+   * Built node by node, so nothing in a reply can ever become markup of this page.
+   */
+  function inline(text) {
+    const out = [], re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\))/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      const t = m[0];
+      if (m[1]) out.push(h('code', null, t.slice(1, -1)));
+      else if (m[2] || m[3]) out.push(h('strong', null, inline(t.slice(2, -2))));
+      else if (m[4]) out.push(h('em', null, inline(t.slice(1, -1))));
+      else out.push(h('a', { href: m[6], target: '_blank', rel: 'noopener noreferrer' }, t.slice(1, t.indexOf(']'))));
+      last = m.index + t.length;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+  function md(text) {
+    const box = h('div', { class: 'md' }), lines = String(text || '').replace(/\r/g, '').split('\n');
+    let para = [], list = null;
+    const flush = () => { if (para.length) { box.append(h('p', null, inline(para.join('\n')))); para = []; } list = null; };
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      let m;
+      if (/^\s*```/.test(l)) { // a block of code, kept exactly
+        flush();
+        const code = [];
+        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+        box.append(h('pre', null, code.join('\n')));
+      } else if ((m = l.match(/^\s{0,3}(#{1,4})\s+(.+)$/))) { flush(); box.append(h('h4', null, inline(m[2].replace(/\s+#+$/, '')))); }
+      else if ((m = l.match(/^\s*([-*•]|\d+[.)])\s+(.+)$/))) {
+        const kind = /\d/.test(m[1]) ? 'ol' : 'ul';
+        if (para.length) { box.append(h('p', null, inline(para.join('\n')))); para = []; }
+        if (!list || list.tagName.toLowerCase() !== kind) { list = h(kind); box.append(list); }
+        list.append(h('li', null, inline(m[2])));
+      } else if (!l.trim()) flush();
+      else { if (list) list = null; para.push(l); }
+    }
+    flush();
+    return box;
+  }
+
+  /** A small pixel icon, drawn from rows of # like everything else here, in the colour of its button. */
+  const ICONS = {
+    bell: ['....#....', '...###...', '..#####..', '..#####..', '..#####..', '.#######.', '.#######.', '.........', '...##....'],
+    speaker: ['....#....', '...##..#.', '####.#..#', '####..#.#', '####..#.#', '####.#..#', '...##..#.', '....#....', '.........'],
+    mic: ['...###...', '...###...', '...###...', '.#.###.#.', '.#.###.#.', '..#####..', '....#....', '....#....', '..#####..'],
+  };
+  function icon(name, off) {
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 9 9'); svg.setAttribute('class', 'pix'); svg.setAttribute('shape-rendering', 'crispEdges');
+    const dot = (x, y) => { const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', 1); r.setAttribute('height', 1); r.setAttribute('fill', 'currentColor'); svg.append(r); };
+    ICONS[name].forEach((row, y) => [...row].forEach((c, x) => { if (c === '#' && !(off && x === 8 - y)) dot(x, y); }));
+    if (off) for (let i = 0; i < 9; i++) dot(8 - i, i); // struck through
+    return svg;
+  }
   /** Replace an element's children, skipping the empty ones. */
   const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
 
@@ -82,7 +140,7 @@ window.Cubicle.connect().then(function (source) {
   function micFor(box, send) {
     if (!Hear) return null;
     let rec = null;
-    const btn = h('button', { class: 'btn soft mic', type: 'button', title: 'Speak instead of typing. In Chrome your voice is sent to Google to be written down; nothing is recorded by Cubicle.' }, '🎤');
+    const btn = h('button', { class: 'btn soft mic', type: 'button', title: 'Speak instead of typing. In Chrome your voice is sent to Google to be written down; nothing is recorded by Cubicle.' }, icon('mic'));
     btn.addEventListener('click', () => {
       if (rec) { rec.stop(); return; }
       rec = new Hear(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = false;
@@ -147,8 +205,8 @@ window.Cubicle.connect().then(function (source) {
     const toSee = (tasks || []).filter((t) => t.state === 'review' || t.state === 'idea').length;
     $boardBtn.className = 'hud-btn' + (toSee ? ' hot' : '');
     fill($boardBtn, 'Board', toSee ? h('em', null, `${toSee} for you`) : null);
-    fill($bellBtn, alerts.on ? '🔔' : '🔕'); $bellBtn.title = alerts.on ? 'Alerts are on: a sound and a notice when someone needs you. Click to turn off.' : 'Turn on alerts: a sound and a notice when someone needs you';
-    fill($voiceBtn, voice.speak ? '🔊' : '🔈'); $voiceBtn.title = voice.speak ? 'Replies are read aloud. Click to turn off.' : 'Read replies aloud, each person with their own voice';
+    fill($bellBtn, icon('bell', !alerts.on)); $bellBtn.classList.toggle('on', alerts.on); $bellBtn.title = alerts.on ? 'Alerts are on: a sound and a notice when someone needs you. Click to turn off.' : 'Turn on alerts: a sound and a notice when someone needs you';
+    fill($voiceBtn, icon('speaker', !voice.speak)); $voiceBtn.classList.toggle('on', voice.speak); $voiceBtn.title = voice.speak ? 'Replies are read aloud. Click to turn off.' : 'Read replies aloud, each person with their own voice';
     const need = (tally.blocked || 0) + (tally.needs_you || 0);
     document.title = `${need ? `(${need}) ` : ''}${company.name} · Cubicle`;
     const waiting = meeting ? 'in progress' : decks.length ? `${decks.length} waiting` : null;
@@ -181,10 +239,10 @@ window.Cubicle.connect().then(function (source) {
   // ------------------------------------------------------------- employee
 
   function entryNode(en) {
-    if (en.kind === 'you') return h('div', { class: 'msg you' }, h('p', null, en.text), h('time', null, timeOf(en.t)));
-    if (en.kind === 'agent') return h('div', { class: 'msg agent' }, h('p', null, en.text), h('time', null, timeOf(en.t)));
-    if (en.kind === 'assigned') return h('div', { class: 'msg assigned' }, cap(`from ${en.from}`), h('p', null, en.text));
-    if (en.kind === 'report') return h('div', { class: 'report' }, cap('report'), en.text);
+    if (en.kind === 'you') return h('div', { class: 'msg you' }, md(en.text), h('time', null, timeOf(en.t)));
+    if (en.kind === 'agent') return h('div', { class: 'msg agent' }, md(en.text), h('time', null, timeOf(en.t)));
+    if (en.kind === 'assigned') return h('div', { class: 'msg assigned' }, cap(`from ${en.from}`), md(en.text));
+    if (en.kind === 'report') return h('div', { class: 'report' }, cap('report'), md(en.text));
     if (en.kind === 'tool') return h('div', { class: 'tool' }, h('span', null, en.text), h('time', null, timeOf(en.t)));
     return h('div', { class: 'note' }, en.text);
   }
@@ -407,7 +465,7 @@ window.Cubicle.connect().then(function (source) {
       const roles = want();
       const slot = (i) => { const p = person(pick.slots[i]); return h('button', { class: 'slot' + (p ? ' full' : ''), type: 'button', title: p ? 'Take out' : 'Pick someone below', onclick: () => { pick.slots[i] = null; draw(); } }, p ? [C.portrait(p.look, 3), h('span', null, p.name)] : [h('i', null, '?'), h('span', null, 'a visitor')]); };
       const side = (label, role, lead) => h('div', { class: 'side' }, cap(label), h('div', { class: 'slots' }, lead, roles.map((r, i) => (r === role ? slot(i) : null))));
-      const you = h('div', { class: 'slot full you' }, h('i', null, '★'), h('span', null, 'You'));
+      const you = h('div', { class: 'slot full you' }, h('i', null, 'you'), h('span', null, 'You'));
       fill($arena, h('div', { class: 'arena-in setup' },
         h('div', { class: 'arena-head' }, h('div', null, cap(GAME_NAME[game].toLowerCase()), h('p', null, 'Who plays?')), h('span'), h('button', { class: 'btn soft', type: 'button', onclick: closeArena }, 'Back to the campus')),
         sizes.length > 1 ? h('div', { class: 'sizes' }, sizes.map((n) => h('button', { class: 'lobby-card' + (pick.size === n ? ' on' : ''), type: 'button', onclick: () => { pick.size = n; auto(); draw(); } }, h('b', null, SIZE[n][0]), h('small', null, SIZE[n][1])))) : null,
@@ -470,32 +528,43 @@ window.Cubicle.connect().then(function (source) {
           writers.length ? h('div', { class: 'quick' }, cap('or have it written from the project by'), writers.slice(0, 6).map((e) => h('button', { class: 'chipbtn', type: 'button', onclick: () => { source.askHandbook(e.id); closeSheet(); view.walkToSeat(e.seat, true); } }, e.name))) : null)));
       return;
     }
-    // the board
+    // the board: a row for each person, and across it what they have to do, what they are on, what waits for you, what is done
     const makers = employees.filter((e) => e.role !== 'secretary');
-    const card = (t) => {
-      const act = (label, move, soft) => h('button', { class: 'btn' + (soft ? ' soft' : ''), type: 'button', onclick: () => source.moveTask({ id: t.id, ...move }) }, label);
+    const act = (t, label, move, soft) => h('button', { class: 'chipbtn' + (soft ? '' : ' strong'), type: 'button', onclick: () => source.moveTask({ id: t.id, ...(typeof move === 'function' ? move() : move) }) }, label);
+    const note = (t) => {
       const rev = t.review, by = rev && source.get(rev.by);
-      return h('div', { class: 'task is-' + t.state },
-        h('b', null, t.title),
-        h('div', { class: 'task-who' }, t.owner ? face(t.owner) : cap('nobody yet'), t.by && t.by !== 'you' ? cap(`from ${t.by}`) : null),
-        t.result ? h('p', null, t.result) : null,
-        rev ? h('p', { class: 'verdict ' + rev.state }, h('b', null, by ? by.name : 'The tester'), rev.state === 'pending' ? ' is looking at it…' : rev.state === 'approve' ? ` approves. ${rev.text}` : ` wants changes: ${rev.text}`) : null,
-        t.state === 'idea' ? h('div', { class: 'actions' }, act('Do it', { action: 'accept' }), act('No', { action: 'drop' }, true))
-          : t.state === 'todo' ? h('div', { class: 'actions give' }, cap('give it to'), makers.map((e) => h('button', { class: 'who-chip', type: 'button', title: e.name, onclick: () => source.moveTask({ id: t.id, action: 'take', owner: e.id }) }, C.portrait(e.look, 2))), act('×', { action: 'drop' }, true))
-            : t.state === 'review' ? h('div', { class: 'actions' }, act('Good', { action: 'approve' }), act('Send it back', { action: 'back', note: (document.getElementById('note-' + t.id) || {}).value }, true))
-              : t.state === 'done' ? h('div', { class: 'actions' }, act('clear', { action: 'drop' }, true)) : null,
-        t.state === 'review' ? h('input', { id: 'note-' + t.id, class: 'task-note', placeholder: 'what to change (if you send it back)', value: (document.getElementById('note-' + t.id) || {}).value || '' }) : null);
+      return h('div', { class: 'pin is-' + t.state },
+        h('b', null, inline(t.title)),
+        t.by && t.by !== 'you' && t.state !== 'done' ? cap(t.state === 'idea' ? 'their own idea' : `from ${t.by}`) : null,
+        t.result && t.state !== 'done' ? md(t.result) : null,
+        rev ? h('p', { class: 'verdict ' + rev.state }, h('b', null, by ? by.name : 'The tester'), rev.state === 'pending' ? ' is looking at it' : rev.state === 'approve' ? ` approves. ${rev.text}` : ` wants changes: ${rev.text}`) : null,
+        t.state === 'review' ? h('input', { id: 'note-' + t.id, class: 'task-note', placeholder: 'what to change, if you send it back', value: (document.getElementById('note-' + t.id) || {}).value || '' }) : null,
+        t.state === 'idea' ? h('div', { class: 'actions' }, act(t, 'Do it', { action: 'accept' }), act(t, 'No', { action: 'drop' }, true))
+          : t.state === 'todo' ? h('div', { class: 'actions' }, cap('give it to'), makers.map((e) => h('button', { class: 'who-chip', type: 'button', title: e.name, onclick: () => source.moveTask({ id: t.id, action: 'take', owner: e.id }) }, C.portrait(e.look, 2))), act(t, 'remove', { action: 'drop' }, true))
+            : t.state === 'review' ? h('div', { class: 'actions' }, act(t, 'Good', { action: 'approve' }), act(t, 'Send it back', () => ({ action: 'back', note: (document.getElementById('note-' + t.id) || {}).value }), true))
+              : t.state === 'done' ? h('div', { class: 'actions' }, act(t, 'clear', { action: 'drop' }, true)) : null);
     };
+    const cell = (list, empty) => h('div', { class: 'cell' }, list.length ? list.map(note) : empty ? h('span', { class: 'none' }, empty) : null);
+    const all = tasks || [], of = (id, ...states) => all.filter((t) => t.owner === id && states.includes(t.state));
+    const lane = (e) => h('div', { class: 'lane' },
+      h('button', { class: 'lane-who', type: 'button', title: `Go to ${e.name}'s desk`, onclick: () => { closeSheet(); view.walkToSeat(e.seat, true); } },
+        C.portrait(e.look, 3), h('span', null, h('b', null, e.name), cap(e.title.toLowerCase()), h('small', { class: 'is-' + e.status }, e.status === 'working' ? e.activity || 'working' : e.status === 'blocked' ? 'needs your OK' : e.status === 'needs_you' ? 'waiting for you' : e.status === 'error' ? 'stopped on an error' : 'free'))),
+      cell(of(e.id, 'idea', 'todo')), cell(of(e.id, 'doing')), cell(of(e.id, 'review')), cell(of(e.id, 'done').slice(-3)));
+    const loose = all.filter((t) => t.state === 'todo' && !t.owner);
     const draft = document.getElementById('task-new'), typing = draft && document.activeElement === draft, was = draft ? draft.value : '', notes = [...document.querySelectorAll('.task-note')].map((n) => [n.id, n.value, document.activeElement === n]);
-    const box = h('input', { id: 'task-new', placeholder: 'Something to do…', autocomplete: 'off', value: was });
+    const box = h('input', { id: 'task-new', placeholder: 'Write something to do, press Enter', autocomplete: 'off', value: was });
     const add = () => { const title = box.value.trim(); if (title) { box.value = ''; source.addTask({ title }); } };
     box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
     const flip = (key, label, hint) => h('button', { class: 'flip' + (settings[key] ? ' on' : ''), type: 'button', title: hint, onclick: () => source.setSettings({ [key]: !settings[key] }) }, h('i'), label);
-    fill($sheet, h('div', { class: 'stage-in wide' }, head('the board', 'What there is to do, who has it, and what came of it.'),
-      h('div', { class: 'board-top' }, h('div', { class: 'say' }, box, micFor(box), h('button', { class: 'btn', type: 'button', onclick: add }, 'Add')),
-        flip('autopilot', 'They take work on their own', 'Whoever is free takes the next thing in "to do". Each one is a request on their engine.'),
-        flip('review', 'The tester looks first', 'Finished work is reviewed by your tester before it reaches you. One more request each.')),
-      h('div', { class: 'board' }, COLUMNS.map(([st, name, hint]) => { const list = (tasks || []).filter((t) => t.state === st); return h('div', { class: 'col' }, h('div', { class: 'col-head' }, cap(name), h('em', null, String(list.length))), list.length ? list.slice(st === 'done' ? -8 : 0).map(card) : h('p', { class: 'muted' }, hint || 'Nothing.')); }))));
+    fill($sheet, h('div', { class: 'stage-in wide' }, head('the board', 'Who has what, and where it stands.'),
+      h('div', { class: 'paper' },
+        h('div', { class: 'paper-top' }, h('div', { class: 'say' }, box, micFor(box), h('button', { class: 'btn', type: 'button', onclick: add }, 'Add')),
+          flip('autopilot', 'They take work on their own', 'Whoever is free takes the next thing nobody has. Each one is a request on their engine.'),
+          flip('review', 'The tester looks first', 'Finished work is reviewed by your tester before it reaches you. One more request each.')),
+        h('div', { class: 'lanes' },
+          h('div', { class: 'lane heads' }, h('span'), cap('to do'), cap('in progress'), cap('for you to look at'), cap('done')),
+          loose.length ? h('div', { class: 'lane' }, h('div', { class: 'lane-who nobody' }, h('span', null, h('b', null, 'Nobody yet'), cap(settings.autopilot ? 'the next free person takes it' : 'give it to someone'))), cell(loose), cell([]), cell([]), cell([])) : null,
+          makers.length ? makers.map(lane) : h('p', { class: 'none' }, 'Nobody works here yet.')))));
     for (const [id, value, focused] of notes) { const n = document.getElementById(id); if (n) { n.value = value; if (focused) n.focus(); } }
     if (typing || fresh) document.getElementById('task-new').focus();
   }
@@ -565,7 +634,7 @@ window.Cubicle.connect().then(function (source) {
     const turn = (step, label) => h('button', { class: 'turn', type: 'button', title: label, disabled: m.slide + step < 0 || m.slide + step >= m.deck.slides.length, onclick: () => source.slide(step) }, step < 0 ? '‹' : '›');
     fill($screen, slide
       ? h('div', { class: 'screen compact' }, m.deck.slides.length > 1 ? turn(-1, 'Previous slide') : null,
-          h('div', { class: 'slide-body' }, h('h2', null, slide.title), slide.points.length ? h('ul', null, slide.points.map((pt) => h('li', null, pt))) : null,
+          h('div', { class: 'slide-body' }, h('h2', null, inline(slide.title)), slide.points.length ? h('ul', null, slide.points.map((pt) => h('li', null, inline(pt)))) : null,
             slide.say && m.presenter !== 'you' ? h('p', { class: 'aloud' }, h('b', null, nameOf(m.presenter)), slide.say) : null),
           m.deck.slides.length > 1 ? turn(1, 'Next slide') : null,
           m.deck.slides.length > 1 ? h('div', { class: 'pips' }, m.deck.slides.map((x, i) => h('i', { class: i === m.slide ? 'on' : '' }))) : null)
@@ -580,14 +649,14 @@ window.Cubicle.connect().then(function (source) {
         onclick: () => { stage.to = mine ? null : e.id; renderStage(); const box = document.getElementById('stage-say'); if (box) box.focus(); } },
         h('div', { class: 'chair-who' }, C.portrait(e.look, 3), h('div', null, h('b', null, e.name), cap(m.presenter === e.id ? 'presenting' : e.title.toLowerCase())),
           thinking.has(e.id) ? h('span', { class: 'dots' }, h('i'), h('i'), h('i')) : mine ? h('em', null, 'you talk to') : null),
-        l ? h('p', null, l.text) : h('p', { class: 'muted' }, thinking.has(e.id) ? 'Thinking…' : 'Has not spoken yet.'),
+        l ? md(l.text) : h('p', { class: 'muted' }, thinking.has(e.id) ? 'Thinking…' : 'Has not spoken yet.'),
         l && l.todo ? h('small', null, `after the meeting: ${l.todo}`) : job ? h('small', null, `on the board: ${job.title}`) : null);
     }));
     $people.className = 'table';
     const $chat = document.getElementById('st-chat'), stuck = !$chat.firstChild || $chat.scrollHeight - $chat.scrollTop - $chat.clientHeight < 60;
     fill($chat, h('div', { class: 'thread-head' }, cap('what was said')),
       m.log.length ? null : h('p', { class: 'muted' }, m.kind === 'present' ? 'Say it. They are listening.' : 'They are on their way.'),
-      m.log.map((l) => h('div', { class: 'row' + (l.who === 'you' ? ' mine' : '') }, h('b', null, l.who === 'you' ? (l.to ? `You, to ${nameOf(l.to)}` : 'You') : nameOf(l.who)), h('p', null, l.text))),
+      m.log.map((l) => h('div', { class: 'row' + (l.who === 'you' ? ' mine' : '') }, h('b', null, l.who === 'you' ? (l.to ? `You, to ${nameOf(l.to)}` : 'You') : nameOf(l.who)), md(l.text))),
       people.filter((e) => thinking.has(e.id)).length ? h('div', { class: 'row wait' }, h('b', null, people.filter((e) => thinking.has(e.id)).map((e) => e.name).join(', ')), h('p', null, h('span', { class: 'dots' }, h('i'), h('i'), h('i')))) : null);
     if (stuck) $chat.scrollTop = $chat.scrollHeight;
     const $box = document.getElementById('stage-say');
