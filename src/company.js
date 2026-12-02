@@ -149,7 +149,7 @@ export class Company extends EventEmitter {
       handbook: this.handbook,
       usage: { today: this.data.usage[today()] || {}, days: this.data.usage },
       notices: Object.entries(this.notices).filter(([, n]) => n.until > Date.now()).map(([engine, n]) => ({ engine, text: n.text, until: n.until })),
-      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, freeSince, breakIn, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
+      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, toldDay, freeSince, breakIn, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
       decks: this.data.decks.filter((d) => this.get(d.by)),
       meeting: this.meeting && { ...this.meeting, thinking: this.data.employees.filter((e) => { const rt = this.runtime(e.id); return (rt.task && rt.task.meeting) || rt.queue.some((t) => t.meeting); }).map((e) => e.id) },
     };
@@ -351,7 +351,7 @@ export class Company extends EventEmitter {
   /** What someone is told at the top of every turn, so they know their own day. */
   bearings(e) {
     const day = (e.day || []).slice(-8).map((d) => `- ${clock(d.t)} ${d.text}`);
-    return `[Your bearings, for you to know and not to recite: it is ${clock(Date.now())}. Right now you are ${this.whereabouts(e)}.${day.length ? ` Your day so far:\n${day.join('\n')}` : ' Nothing else has happened in your day yet.'}]`;
+    return `Background, the way anyone knows where they are sitting: right now you are ${this.whereabouts(e)}.${day.length ? ` Earlier today:\n${day.join('\n')}` : ''}\nThis is only for when the conversation is about it (where are you, what did you do, how was the day). Otherwise leave it out completely: never open a reply with where you are, and never list your day unprompted.`;
   }
 
   /** Time passes. People with nothing to do take a break now and then, alone or with a colleague, and come back. */
@@ -704,7 +704,8 @@ export class Company extends EventEmitter {
       'So never answer as an assistant or a program, never say that you cannot do something physical here, and do not offer to "organise" or "plan" what you are simply being invited to do. Only if the founder sincerely asks whether you are an AI, say plainly that you are, in one line, and that on this campus you are this person all the same; then carry on as before.',
       'A few words like "bike ride?", "coffee?", "let us get some air", "a game of ping-pong?" are the founder inviting you, you and them, now. Say yes far more often than no: work can wait ten minutes, and the founder is asking. Answer like a colleague would, in a line, and when you go, end your reply with one of these lines and you really get up and go:',
       'DO: ride (a bike ride with the founder) | DO: walk (walk along with them) | DO: coffee (the kiosk) | DO: pond | DO: bench | DO: volleyball | DO: ping-pong | DO: basketball | DO: desk (back to work)',
-      'Each turn starts with your bearings: where you are right now and what you have done today. That is your real day. When the founder asks where you are, what you are doing or how the day went, answer from it, as yourself, and never invent a different one.',
+      'You are told, as background, where you are right now and what you have done today. That is your real day: when the founder asks about it, answer from it and never invent a different one. When they ask about anything else, it does not belong in your answer.',
+      'You also have a life outside this place: a home not far from the campus, people and things you care about. Small details about it are yours to make up the first time someone asks, as long as they fit who you are and you keep to them afterwards. Answer personal questions the way a person would: briefly, to the point of what was asked.',
       'Have initiative. If something is unclear, or you would have to guess what the founder wants, do not guess: ask them, with a last line of this form, and stop there:', 'QUESTION: <one clear question>',
       'And when you see something worth doing that nobody asked for (a bug, a risk, the obvious next step), propose it with a line of this form; it goes on the board for the founder to accept:', 'PROPOSE: <the task, in one line>');
     lines.push('When you learn something everyone here should know from now on (a decision the founder made, how something is built, run or tested), end your reply with a line of this form and it goes into the handbook:', 'NOTE: <the fact, in one line>');
@@ -732,6 +733,8 @@ export class Company extends EventEmitter {
     if (task.build) { task.prompt = task.build(); if (!task.prompt) return this.pump(); } // written now, so it includes what was said meanwhile
     rt.running = ctl; rt.task = task; this.active++;
     const system = this.standing(e), mark = crypto.createHash('sha1').update(system).digest('hex').slice(0, 12);
+    const background = this.bearings(e), dayMark = `${e.doing ? e.doing.what + (e.doing.since || '') : 'desk'}:${(e.day || []).length}`;
+    const retell = !ENGINES[e.engine].standing && !task.meeting && e.toldDay !== dayMark; // an engine that keeps no standing instructions hears it again only when it changed
     const before = { status: e.status, activity: e.activity };
     e.status = 'working'; e.activity = task.meeting ? 'In the meeting room' : 'Thinking';
     if (!task.meeting) e.check = null; // whatever was checked is about to change
@@ -744,9 +747,9 @@ export class Company extends EventEmitter {
     try {
       res = await ENGINES[e.engine].run({
         // A long conversation pulls harder than standing instructions: when who they are has changed, say so in the turn itself.
-        prompt: (e.sessionId && e.told && e.told !== mark ? 'A word from the company before the founder speaks: who you are here has been set out again in your instructions. Read it as if for the first time. Anything you said earlier in this conversation that goes against it (for instance that you are only an assistant, or that you cannot get up from your desk) was a mistake and no longer holds; do not repeat it and do not apologise for it.\n\n' : '') + (task.meeting ? '' : this.bearings(e) + '\n\n') + task.prompt,
+        prompt: (e.sessionId && e.told && e.told !== mark ? 'A word from the company before the founder speaks: who you are here has been set out again in your instructions. Read it as if for the first time. Anything you said earlier in this conversation that goes against it (for instance that you are only an assistant, or that you cannot get up from your desk) was a mistake and no longer holds; do not repeat it and do not apologise for it.\n\n' : '') + (retell ? `(${background})\n\n` : '') + task.prompt,
         cwd: this.folderOf(e), home: this.dir, model: e.model, permission: task.meeting || e.role === 'secretary' ? 'ask' : e.permission,
-        sessionId: e.sessionId, system, remind: !ENGINES[e.engine].standing && e.told !== mark, allowed: [...this.houseRules(e), ...e.allowed, ...(task.allowed || [])], signal: ctl.signal,
+        sessionId: e.sessionId, system: ENGINES[e.engine].standing && !task.meeting ? `${system}\n\n${background}` : system, remind: !ENGINES[e.engine].standing && e.told !== mark, allowed: [...this.houseRules(e), ...e.allowed, ...(task.allowed || [])], signal: ctl.signal,
         onEvent: (ev) => {
           if (ev.type === 'text') { said.push(ev.text); const words = tidy(ev.text); if (!quiet && words) this.log(e.id, { kind: 'agent', text: words }); }
           else if (ev.type === 'tool') { e.activity = short(ev.text, 90); if (!task.meeting) this.log(e.id, { kind: 'tool', text: ev.text }); this.changed(); }
@@ -755,7 +758,7 @@ export class Company extends EventEmitter {
       });
     } catch (err) { failure = err.message || String(err); }
     rt.running = null; rt.task = null; this.active--;
-    if (res) e.told = mark;
+    if (res) { e.told = mark; if (retell) e.toldDay = dayMark; }
     if (failure !== 'stopped') { // one more request on that subscription (or that local model)
       const day = (this.data.usage[today()] ||= {});
       day[e.engine] = (day[e.engine] || 0) + 1; e.requests = (e.requests || 0) + 1;

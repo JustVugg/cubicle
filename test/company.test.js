@@ -299,9 +299,10 @@ test('everyone has a day of their own: they know where they are, and so does the
   assert.match(c.state().employees.find((e) => e.id === ada.id).where, /^by the pond with you, since \d\d:\d\d$/);
   c.send(ada.id, 'dove sei?');
   await quiet();
-  const last = seen[seen.length - 1].prompt;
-  assert.match(last, /Right now you are by the pond with the founder/); // she is told her own day
-  assert.match(last, /went to the pond with the founder/);
+  const last = seen[seen.length - 1].prompt, told = seen[seen.length - 1].system;
+  assert.match(told, /right now you are by the pond with the founder/); // she is told her own day, as background
+  assert.match(told, /went to the pond with the founder/);
+  assert.doesNotMatch(last, /right now you are/i); // and not as part of what the founder said
   assert.match(last, /The founder is with you, by the pond, and says to you:\ndove sei\?/);
   c.addTask({ title: 'Fix the build', owner: ada.id }); // real work brings her back in
   await quiet();
