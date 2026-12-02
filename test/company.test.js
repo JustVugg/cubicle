@@ -279,3 +279,32 @@ test('the server only talks to its own page', async () => {
   assert.equal(JSON.parse((await ask('/api/state')).body).company, null);
   server.closeAllConnections(); server.close();
 });
+
+test('everyone has a day of their own: they know where they are, and so does the founder', async () => {
+  const { c, by, quiet, seen } = await company((who, prompt) => (/laghetto/.test(prompt) ? 'Volentieri.\nDO: pond' : `${who} here.`));
+  const ada = by('Ada'), linus = by('Linus'), t0 = Date.now();
+  c.tick(t0); // the day starts: everyone at their desk
+  assert.equal(c.state().employees.find((e) => e.id === ada.id).where, 'at the desk');
+  c.tick(t0 + 20 * 60000); // twenty quiet minutes later, people have gone out, and not the secretary
+  assert.ok(ada.doing && linus.doing);
+  assert.equal(by('Sofia').doing, undefined);
+  assert.match(ada.day[0].text, /^went /);
+  c.tick(t0 + 40 * 60000); // and come back
+  assert.equal(ada.doing, null);
+  assert.match(ada.day[1].text, /came back to the desk/);
+  c.send(ada.id, 'andiamo al laghetto?');
+  await quiet();
+  assert.equal(ada.doing.what, 'pond');
+  assert.equal(ada.doing.by, 'you');
+  assert.match(c.state().employees.find((e) => e.id === ada.id).where, /^by the pond with you, since \d\d:\d\d$/);
+  c.send(ada.id, 'dove sei?');
+  await quiet();
+  const last = seen[seen.length - 1].prompt;
+  assert.match(last, /Right now you are by the pond with the founder/); // she is told her own day
+  assert.match(last, /went to the pond with the founder/);
+  assert.match(last, /The founder is with you, by the pond, and says to you:\ndove sei\?/);
+  c.addTask({ title: 'Fix the build', owner: ada.id }); // real work brings her back in
+  await quiet();
+  assert.equal(ada.doing, null);
+  assert.ok(ada.day.some((d) => d.text === 'worked on: Fix the build'));
+});

@@ -414,6 +414,9 @@ textarea::placeholder { color: var(--muted); }
 .seat.pickable { cursor: pointer; }
 .seat.pickable:hover .portrait { outline: 3px solid var(--mid); }
 .minutes li.mine b { color: var(--lawn); }
+.who-main .where { font: 11px var(--mono); color: var(--lawn); }
+.day { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.day time { display: inline-block; width: 44px; font: 11px var(--mono); color: var(--lawn); }
 .about .lead { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
 .quick.flat { padding: 0; }
 .stage-tip { font: 11px var(--mono); color: var(--mid); display: flex; align-items: center; gap: 5px; }

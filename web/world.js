@@ -66,11 +66,11 @@
   ];
   // Where people stand when they take a break. The founder talks to them from the tile below.
   const BREAK_SPOTS = [
-    { x: 52, y: 15, face: 'right', game: 'vL' }, { x: 57, y: 16, face: 'left', game: 'vR' }, { x: 16, y: 15 },
-    { x: 68, y: 15, face: 'right', game: 'b' }, { x: 35, y: 7, face: 'up' },
+    { x: 52, y: 15, face: 'right', game: 'vL' }, { x: 57, y: 16, face: 'left', game: 'vR' }, { x: 16, y: 15, at: 'pond', face: 'left' },
+    { x: 68, y: 15, face: 'right', game: 'b' }, { x: 35, y: 7, face: 'up', at: 'coffee' },
     { x: 24, y: 15, face: 'right', game: 'pL' }, { x: 27, y: 15, face: 'left', game: 'pR' },
     { x: 51, y: 17, face: 'right', game: 'vL' }, { x: 58, y: 14, face: 'left', game: 'vR' }, { x: 69, y: 17, face: 'right', game: 'b' },
-    { x: 15, y: 13 }, { x: 18, y: 16 }, { x: 38, y: 8 }, { x: 39, y: 16 }, { x: 45, y: 16 },
+    { x: 15, y: 13, at: 'pond' }, { x: 18, y: 16, at: 'pond', face: 'left' }, { x: 38, y: 8, at: 'coffee' }, { x: 39, y: 16, at: 'bench' }, { x: 45, y: 16, at: 'bench' },
   ];
 
   const blocked = new Uint8Array(CW * CH);
@@ -748,20 +748,22 @@
         const idleFor = now - npc.idleSince, due = this.opts.lively ? 1200 + npc.seat * 500 : npc.breakIn;
         // What they decided to do themselves (a ride with you, a coffee, a game): it holds for a few minutes, or until there is work.
         // Talking to them while you are out does not send them back: answering you is not "work at the desk".
-        const doing = npc.doing && !place && Date.now() - npc.doing.t < 600000 ? npc.doing.what : null;
-        const game = { volleyball: 'v', 'ping-pong': 'p', basketball: 'b' }[doing] || null;
-        const wantsBreak = !place && (game ? true : npc.status !== 'working' && npc.status === 'idle' && seat.kind !== 'reception' && idleFor > due && (this.opts.lively || idleFor < due + npc.breakFor));
+        const doing = npc.doing && !place ? npc.doing.what : null;
+        const spotIs = (i) => { const s = SPOTS[i]; return s.at || { v: 'volleyball', p: 'ping-pong', b: 'basketball' }[(s.game || '')[0]] || null; };
+        const named = doing && doing !== 'ride' && doing !== 'walk' ? doing : null; // a place with a name: the pond, the kiosk, a court
+        // With a real company the server keeps everyone's day and the campus only shows it. In the demo people wander on their own.
+        const wantsBreak = !place && (this.opts.planned ? !!named : named ? true : npc.status === 'idle' && seat.kind !== 'reception' && idleFor > due && (this.opts.lively || idleFor < due + npc.breakFor));
+        if (named && npc.spot >= 0 && spotIs(npc.spot) !== named) { this.spotTaken.delete(npc.spot); npc.spot = -1; npc.state = 'roam'; } // told to be somewhere else
         const leaveSpot = () => { this.spotTaken.delete(npc.spot); npc.spot = -1; };
         const home = () => { npc.path = findPath({ x: npc.tx, y: npc.ty }, seat, seat) || []; npc.state = 'toDesk'; npc.riding = false; leaveSpot(); };
-        if (doing === 'ride' || doing === 'walk' || doing === 'coffee') {
+        if (doing === 'ride' || doing === 'walk') {
           leaveSpot();
           const p = this.player, ride = doing === 'ride';
           if (npc.state !== 'errand') { npc.state = 'errand'; npc.riding = false; npc.replan = 0; npc.gotBike = false; }
           if (now > npc.replan && npc.x === npc.tx && npc.y === npc.ty) { // think again where to go, a couple of times a second
             npc.replan = now + 450;
             let goal;
-            if (doing === 'coffee') goal = { x: 35, y: 8 };
-            else if (ride && !npc.gotBike) goal = { x: RACK.x0 + (npc.seat % 3), y: RACK.y + 1 }; // first, a bike from the rack
+            if (ride && !npc.gotBike) goal = { x: RACK.x0 + (npc.seat % 3), y: RACK.y + 1 }; // first, a bike from the rack
             else { // then next to you, wherever you go
               const around = [[-1, 0], [1, 0], [0, 1], [0, -1], [-1, 1], [1, 1]].map(([dx, dy]) => ({ x: p.tx + dx, y: p.ty + dy })).filter((q) => isFree(q.x, q.y) && (!npc.riding || isOutdoor(q.x, q.y)));
               goal = Math.abs(npc.tx - p.tx) + Math.abs(npc.ty - p.ty) <= 2 ? null : around.sort((a, b) => Math.hypot(a.x - npc.tx, a.y - npc.ty) - Math.hypot(b.x - npc.tx, b.y - npc.ty))[0];
@@ -778,11 +780,14 @@
           else if (npc.state === 'toMeet' && !stepWalker(npc, dt, 6.5)) { npc.state = 'meet'; npc.face = place.face || 'down'; }
         } else if (npc.state === 'toMeet' || npc.state === 'meet') {
           home();
-        } else if (npc.state === 'desk' && wantsBreak) {
+        } else if (npc.state === 'roam' && !wantsBreak) {
+          home();
+        } else if ((npc.state === 'desk' || npc.state === 'roam') && wantsBreak) {
           const free = SPOTS.map((sp, i) => i).filter((i) => !this.spotTaken.has(i));
           if (free.length) {
-            const own = free.find((i) => (SPOTS[i].game || '')[0] === (game || npc.sport)); // the game they said, or their own
-            const pick = own === undefined ? free[0] : own; // then the list, ordered by how nice the spot is
+            const own = named ? free.find((i) => spotIs(i) === named) : free.find((i) => (SPOTS[i].game || '')[0] === npc.sport); // where they said, or their own game
+            const pick = own === undefined ? (named ? free.find((i) => !SPOTS[i].game) : free[0]) : own; // then the list, ordered by how nice the spot is
+            if (pick === undefined) continue;
             const path = findPath({ x: npc.tx, y: npc.ty }, SPOTS[pick], seat);
             if (path) { npc.spot = pick; this.spotTaken.set(pick, npc.seat); npc.path = path; npc.state = 'toBreak'; }
           }
@@ -1123,7 +1128,7 @@
         }
         if (e && npc && npc.state !== 'desk') {
           const nx = npc.x * T, ny = npc.y * T;
-          const moving = npc.state === 'errand' ? !!npc.walking : npc.state !== 'break' && npc.state !== 'meet';
+          const moving = npc.state === 'errand' ? !!npc.walking : npc.state !== 'break' && npc.state !== 'meet' && npc.state !== 'roam';
           items.push({ y: ny + T, draw: () => {
             g.fillStyle = RAMP[1]; g.fillRect(Math.round(nx) + 3, Math.round(ny) + 13, 10, 2); g.fillRect(Math.round(nx) + 4, Math.round(ny) + 15, 8, 1);
             const frame = moving ? Math.floor(now / 130 + i) % 2 : Math.floor(now / 400 + i * 5) % 9 === 0 ? 3 : 0;

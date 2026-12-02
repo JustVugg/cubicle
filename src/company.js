@@ -43,8 +43,14 @@ const today = () => new Date().toISOString().slice(0, 10);
 const tidy = (words) => beforeSlides(words).split('\n').filter((l) => !/^\s*(ASK\s+[^:\n]{1,40}:|NOTE:|PROPOSE:|DO:|HANDBOOK\s*$)/.test(l)).join('\n').trim().replace(/^QUESTION:\s*/gm, '');
 // What an invitation from the founder sounds like, in the languages we have seen them use, and where it leads.
 const INVITES = [[/\b(bici|bike|biking|pedal\w*|ride)\b/i, 'ride'], [/\b(caff[eè]|coffee|espresso)\b/i, 'coffee'], [/ping.?pong|table tennis/i, 'ping-pong'], [/\b(pallavolo|volley\w*)\b/i, 'volleyball'], [/\b(basket\w*|canestro|hoops)\b/i, 'basketball'],
+  [/\b(laghetto|lago|pond|lake)\b/i, 'pond'], [/\b(panchina|bench)\b/i, 'bench'],
   [/\b(passeggiata|due passi|walk|un po'? d'?aria|un p[oò] di aria|usciamo|vieni con me|come with me|fresh air)\b/i, 'walk']];
-const CAMPUS = ['ride', 'walk', 'coffee', 'volleyball', 'ping-pong', 'basketball', 'desk'];
+const CAMPUS = ['ride', 'walk', 'coffee', 'pond', 'bench', 'volleyball', 'ping-pong', 'basketball', 'desk'];
+// Where someone can be, as they would say it of themselves.
+const PLACES = { desk: 'at your desk', ride: 'out on a company bike', walk: 'out for a walk on the campus', coffee: 'at the coffee kiosk', pond: 'by the pond', bench: 'on a bench on the lawn',
+  volleyball: 'at the volleyball court', 'ping-pong': 'at the ping-pong table', basketball: 'at the basketball court' };
+const clock = (t) => new Date(t).toTimeString().slice(0, 5);
+const between = (lo, hi) => lo + Math.random() * (hi - lo);
 
 /** Ways to check a project that it already offers: its tests, its build. Nothing is invented. */
 function detectChecks(dir) {
@@ -143,7 +149,7 @@ export class Company extends EventEmitter {
       handbook: this.handbook,
       usage: { today: this.data.usage[today()] || {}, days: this.data.usage },
       notices: Object.entries(this.notices).filter(([, n]) => n.until > Date.now()).map(([engine, n]) => ({ engine, text: n.text, until: n.until })),
-      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, ...pub }) => ({ ...pub, folder: worktree || this.data.company?.project || null })),
+      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, freeSince, breakIn, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
       decks: this.data.decks.filter((d) => this.get(d.by)),
       meeting: this.meeting && { ...this.meeting, thinking: this.data.employees.filter((e) => { const rt = this.runtime(e.id); return (rt.task && rt.task.meeting) || rt.queue.some((t) => t.meeting); }).map((e) => e.id) },
     };
@@ -311,6 +317,65 @@ export class Company extends EventEmitter {
     if (typeof d.check === 'string' && this.checks.some((c) => c.label === d.check)) s.check = d.check;
     if (typeof d.lang === 'string' && /^[a-zA-Z-]{2,12}$/.test(d.lang)) s.lang = d.lang;
     this.save(); this.changed(); this.pump();
+  }
+
+  // -------------------------------------------------------------- the day
+  // Where everyone is and what they have done today is kept here, not made up
+  // by the page: so they know it themselves when asked, and the founder can see it.
+
+  /** One line in someone's day. */
+  diary(e, words) {
+    const day = today();
+    e.day = (e.day || []).filter((d) => new Date(d.t).toISOString().slice(0, 10) === day).slice(-23);
+    e.day.push({ t: Date.now(), text: short(words, 160) });
+  }
+
+  /** Someone goes somewhere on the campus: because the founder asked ('you'), or of their own accord ('self'). */
+  go(e, what, by, others) {
+    const was = e.doing ? e.doing.what : 'desk';
+    if (what === was && what === 'desk') return;
+    const names = (others || []).map((x) => x.name);
+    if (what === 'desk') { e.doing = null; e.freeSince = Date.now(); e.breakIn = between(6, 14) * 60000; this.diary(e, `came back to the desk from being ${PLACES[was] || 'out'}`); }
+    else { e.doing = { what, t: Date.now(), since: Date.now(), by, with: names }; this.diary(e, `went ${PLACES[what].replace(/^(at|by|on) /, 'to ').replace(/^out /, 'out ')}${by === 'you' ? ' with the founder' : names.length ? ` with ${names.join(' and ')}` : ''}`); }
+  }
+
+  /** Where someone is right now, in words: for the page (third person) or for themselves. */
+  whereabouts(e, forPage) {
+    const d = e.doing, m = this.meeting;
+    if (m && [m.presenter, ...m.attendees].includes(e.id)) return forPage ? 'in the meeting room' : 'in the meeting room';
+    if (!d) return forPage ? 'at the desk' : PLACES.desk;
+    const who = d.by === 'you' ? (forPage ? ' with you' : ' with the founder') : d.with && d.with.length ? ` with ${d.with.join(' and ')}` : '';
+    return `${forPage ? PLACES[d.what].replace('your desk', 'the desk') : PLACES[d.what]}${who}, since ${clock(d.since || d.t)}`;
+  }
+
+  /** What someone is told at the top of every turn, so they know their own day. */
+  bearings(e) {
+    const day = (e.day || []).slice(-8).map((d) => `- ${clock(d.t)} ${d.text}`);
+    return `[Your bearings, for you to know and not to recite: it is ${clock(Date.now())}. Right now you are ${this.whereabouts(e)}.${day.length ? ` Your day so far:\n${day.join('\n')}` : ' Nothing else has happened in your day yet.'}]`;
+  }
+
+  /** Time passes. People with nothing to do take a break now and then, alone or with a colleague, and come back. */
+  tick(now = Date.now()) {
+    if (!this.data.company) return;
+    let moved = false;
+    const free = (e) => (e.status === 'idle' || e.status === 'needs_you') && !this.runtime(e.id).running && !this.runtime(e.id).queue.length && !(this.meeting && this.meeting.attendees.includes(e.id));
+    for (const e of this.data.employees) {
+      if (e.freeSince === undefined) { e.freeSince = now; e.breakIn = between(2, 6) * 60000; }
+      const d = e.doing;
+      if (d) {
+        const limit = d.by === 'you' ? 600000 : d.stay || 180000; // out with the founder lasts as long as they keep talking; a break of one's own is short
+        if (!free(e) || now - d.t > limit) { this.go(e, 'desk'); moved = true; }
+      } else if (free(e) && e.role !== 'secretary' && now - e.freeSince > e.breakIn) {
+        const sport = { v: 'volleyball', p: 'ping-pong', b: 'basketball' }[e.soul && e.soul.sport] || 'ping-pong';
+        const mate = this.data.employees.find((x) => x.id !== e.id && !x.doing && x.role !== 'secretary' && free(x) && now - (x.freeSince || now) > 60000 && Math.random() < 0.5);
+        const what = mate || Math.random() < 0.45 ? sport : ['coffee', 'pond', 'bench'][Math.floor(Math.random() * 3)];
+        const stay = between(2, 4) * 60000;
+        this.go(e, what, 'self', mate ? [mate] : []); e.doing.stay = stay;
+        if (mate) { this.go(mate, what, 'self', [e]); mate.doing.stay = stay; }
+        moved = true;
+      }
+    }
+    if (moved) { this.save(); this.changed(); }
   }
 
   // ----------------------------------------------------------- the board
@@ -518,9 +583,10 @@ export class Company extends EventEmitter {
     if (!e || !body) return;
     if (e.pending.length) { e.pending = []; this.log(id, { kind: 'note', text: 'You moved on without answering the permission request.' }); }
     this.log(id, { kind: 'you', text: body });
-    if (e.doing && e.doing.what !== 'desk' && Date.now() - e.doing.t < 600000) e.doing.t = Date.now(); // still out together: talking keeps it going
+    if (e.doing && e.doing.by === 'you') e.doing.t = Date.now(); // still out together: talking keeps it going
+    const found = !e.doing ? 'has walked up to your desk and says to you' : e.doing.by === 'you' ? `is with you, ${PLACES[e.doing.what]}, and says to you` : `has come over to you, ${PLACES[e.doing.what]}, and says to you`;
     const invite = body.length < 160 && (INVITES.find(([re]) => re.test(body)) || [])[1];
-    this.enqueue(e, { from: 'you', prompt: `The founder has walked up to your desk and says to you:\n${body}`
+    this.enqueue(e, { from: 'you', prompt: `The founder ${found}:\n${body}`
       + (invite ? `\n\n(The founder is asking you to come along, in person, on the campus. You can: you have a body here. If you say yes, the last line of your reply must be exactly "DO: ${invite}", and then you really get up and go with them. Do not offer to stay behind and take notes.)` : '') });
   }
 
@@ -550,6 +616,7 @@ export class Company extends EventEmitter {
       const mine = (mates || []).includes(id), theirWin = mine ? !!won : !won; // on the founder's team, or against
       e.bond = e.bond || { games: 0, won: 0, lost: 0, last: '' };
       e.bond.games++; if (theirWin) e.bond.won++; else e.bond.lost++;
+      this.diary(e, mine ? `played ${name} on the founder's team and ${won ? 'won' : 'lost'}` : `played ${name} against the founder and ${theirWin ? 'won' : 'lost'}`);
       e.bond.last = mine ? `${won ? 'won' : 'lost'} at ${name} on the founder's team` : `${theirWin ? 'beat' : 'lost to'} the founder at ${name}`;
       this.log(id, { kind: 'note', text: mine ? `You and ${e.name} ${won ? 'won' : 'lost'} at ${name} together.` : `${e.name} ${theirWin ? 'beat you' : 'lost to you'} at ${name}.` });
     }
@@ -636,7 +703,8 @@ export class Company extends EventEmitter {
     lines.push(`${co.name} is a place, and in it you are a person with a body: you sit at a desk on a campus with a lawn, company bikes, a coffee kiosk and courts for volleyball, ping-pong and basketball, and you can get up and use all of it. The founder walks around the same campus.`,
       'So never answer as an assistant or a program, never say that you cannot do something physical here, and do not offer to "organise" or "plan" what you are simply being invited to do. Only if the founder sincerely asks whether you are an AI, say plainly that you are, in one line, and that on this campus you are this person all the same; then carry on as before.',
       'A few words like "bike ride?", "coffee?", "let us get some air", "a game of ping-pong?" are the founder inviting you, you and them, now. Say yes far more often than no: work can wait ten minutes, and the founder is asking. Answer like a colleague would, in a line, and when you go, end your reply with one of these lines and you really get up and go:',
-      'DO: ride (a bike ride with the founder) | DO: walk (walk along with them) | DO: coffee | DO: volleyball | DO: ping-pong | DO: basketball | DO: desk (back to work)',
+      'DO: ride (a bike ride with the founder) | DO: walk (walk along with them) | DO: coffee (the kiosk) | DO: pond | DO: bench | DO: volleyball | DO: ping-pong | DO: basketball | DO: desk (back to work)',
+      'Each turn starts with your bearings: where you are right now and what you have done today. That is your real day. When the founder asks where you are, what you are doing or how the day went, answer from it, as yourself, and never invent a different one.',
       'Have initiative. If something is unclear, or you would have to guess what the founder wants, do not guess: ask them, with a last line of this form, and stop there:', 'QUESTION: <one clear question>',
       'And when you see something worth doing that nobody asked for (a bug, a risk, the obvious next step), propose it with a line of this form; it goes on the board for the founder to accept:', 'PROPOSE: <the task, in one line>');
     lines.push('When you learn something everyone here should know from now on (a decision the founder made, how something is built, run or tested), end your reply with a line of this form and it goes into the handbook:', 'NOTE: <the fact, in one line>');
@@ -667,7 +735,8 @@ export class Company extends EventEmitter {
     const before = { status: e.status, activity: e.activity };
     e.status = 'working'; e.activity = task.meeting ? 'In the meeting room' : 'Thinking';
     if (!task.meeting) e.check = null; // whatever was checked is about to change
-    if (task.taskId || task.reviewOf || task.meeting) e.doing = null; // real work, or a meeting: back inside
+    if ((task.taskId || task.reviewOf || task.meeting) && e.doing) this.go(e, 'desk'); // real work, or a meeting: back inside
+    if (task.taskId) { const t = this.data.tasks.find((x) => x.id === task.taskId); if (t) this.diary(e, `worked on: ${t.title}`); }
     this.changed();
     const quiet = task.meeting || e.role === 'secretary'; // their words are tidied before anyone sees them
     const said = [];
@@ -675,7 +744,7 @@ export class Company extends EventEmitter {
     try {
       res = await ENGINES[e.engine].run({
         // A long conversation pulls harder than standing instructions: when who they are has changed, say so in the turn itself.
-        prompt: (e.sessionId && e.told && e.told !== mark ? 'A word from the company before the founder speaks: who you are here has been set out again in your instructions. Read it as if for the first time. Anything you said earlier in this conversation that goes against it (for instance that you are only an assistant, or that you cannot get up from your desk) was a mistake and no longer holds; do not repeat it and do not apologise for it.\n\n' : '') + task.prompt,
+        prompt: (e.sessionId && e.told && e.told !== mark ? 'A word from the company before the founder speaks: who you are here has been set out again in your instructions. Read it as if for the first time. Anything you said earlier in this conversation that goes against it (for instance that you are only an assistant, or that you cannot get up from your desk) was a mistake and no longer holds; do not repeat it and do not apologise for it.\n\n' : '') + (task.meeting ? '' : this.bearings(e) + '\n\n') + task.prompt,
         cwd: this.folderOf(e), home: this.dir, model: e.model, permission: task.meeting || e.role === 'secretary' ? 'ask' : e.permission,
         sessionId: e.sessionId, system, remind: !ENGINES[e.engine].standing && e.told !== mark, allowed: [...this.houseRules(e), ...e.allowed, ...(task.allowed || [])], signal: ctl.signal,
         onEvent: (ev) => {
@@ -728,7 +797,11 @@ export class Company extends EventEmitter {
       this.takeNotes(e, answer);
       const q = answer.match(/^\s*QUESTION:\s*(.+)$/m), go = answer.match(/^\s*DO:\s*([a-z-]+)/mi);
       e.question = q ? text(q[1], 400).trim() : null; // something they need from the founder to go on
-      if (go && CAMPUS.includes(go[1].toLowerCase())) { e.doing = { what: go[1].toLowerCase(), t: Date.now() }; this.log(e.id, { kind: 'tool', text: { ride: 'went to get a bike', walk: 'got up to walk with you', coffee: 'went for a coffee', desk: 'went back to the desk' }[e.doing.what] || `went to play ${e.doing.what}` }); }
+      if (go && CAMPUS.includes(go[1].toLowerCase())) {
+        const what = go[1].toLowerCase();
+        this.go(e, what, task.from === 'you' ? 'you' : 'self');
+        this.log(e.id, { kind: 'tool', text: { ride: 'went to get a bike', walk: 'got up to walk with you', coffee: 'went to the coffee kiosk', pond: 'went to the pond', bench: 'went to sit on a bench', desk: 'went back to the desk' }[what] || `went to the ${what} court` });
+      }
       for (const m of [...answer.matchAll(/^\s*PROPOSE:\s*(.+)$/gm)].slice(0, 2)) { // an idea of their own, for the founder to accept
         this.data.tasks.push({ id: 't' + crypto.randomBytes(4).toString('hex'), title: text(m[1], 140).trim(), detail: '', state: 'idea', owner: e.id, by: e.name, t: Date.now(), result: '', review: null });
         this.log(e.id, { kind: 'tool', text: `proposed: ${text(m[1], 140).trim()}` });

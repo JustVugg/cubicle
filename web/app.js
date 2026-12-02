@@ -165,6 +165,7 @@ window.Cubicle.connect().then(function (source) {
       fill($hint, h('kbd', null, 'E'), h('span', null, text));
     },
     onBoard: () => openSheet('board'),
+    planned: !source.demo,
     paused: () => !!ui.wizard || stage.open || !!arena || !!sheet,
   });
 
@@ -221,7 +222,7 @@ window.Cubicle.connect().then(function (source) {
   function renderDock() {
     const { employees } = state();
     const people = [...employees].sort((a, b) => a.seat - b.seat).map((e) =>
-      h('button', { class: 'person is-' + e.status + (ui.id === e.id && ui.mode === 'employee' ? ' on' : ''), type: 'button', title: `${e.title}: ${e.activity || STATUS_TEXT[e.status]}`, onclick: () => view.walkToSeat(e.seat, true) },
+      h('button', { class: 'person is-' + e.status + (ui.id === e.id && ui.mode === 'employee' ? ' on' : ''), type: 'button', title: `${e.name} is ${e.where || 'at the desk'}. ${e.activity || STATUS_TEXT[e.status]}`, onclick: () => view.walkToSeat(e.seat, true) },
         C.portrait(e.look, 2), h('i'), h('span', null, e.name)));
     const empty = C.SEATS.findIndex((seat, i) => !employees.some((e) => e.seat === i));
     fill($dock, people, empty >= 0 ? h('button', { class: 'person hire', type: 'button', title: 'Walk to an empty desk and hire', onclick: () => view.walkToSeat(empty, true) }, h('b', null, '+'), h('span', null, 'hire')) : null);
@@ -340,6 +341,8 @@ window.Cubicle.connect().then(function (source) {
         fact('known for', s.quirk.replace(/^you /, '').replace(/\byour\b/g, 'their').replace(/\byou\b/g, 'they')),
         fact('on a break', GAME[s.sport]),
         fact('you two', b.games ? `${b.games} game${b.games === 1 ? '' : 's'} on the campus: ${b.won} to ${e.name}, ${b.lost} to you` : 'no games together yet')),
+      cap('today'),
+      e.day && e.day.length ? h('ul', { class: 'day' }, e.day.slice(-10).map((d) => h('li', null, h('time', null, timeOf(d.t)), d.text))) : h('p', { class: 'muted' }, 'Nothing yet today.'),
       h('div', { class: 'quick flat' }, ['How are you today?', 'What did you do at the weekend?', 'What do you really think of the project?'].map((q) => h('button', { class: 'chipbtn', type: 'button', onclick: () => ask(q) }, q))),
       h('button', { class: 'link', type: 'button', onclick: () => { source.update(e.id, { soul: C.makeSoul(Math.floor(Math.random() * 1e9)) }); } }, 'someone else entirely: deal again'),
       source.afresh ? h('button', { class: 'link', type: 'button', title: 'They forget the conversation so far. Their work, their branch and the handbook stay.', onclick: () => { source.afresh(e.id); ui.tab = 'chat'; renderPanel(); } }, 'start the conversation again with a clear head') : null,
@@ -358,7 +361,7 @@ window.Cubicle.connect().then(function (source) {
     fill($panel, 
       h('div', { class: 'who' },
         C.portrait(e.look, 3),
-        h('div', { class: 'who-main' }, h('h2', null, e.name), h('span', { class: 'muted' }, e.title), cap(engineLabel(e).toLowerCase())),
+        h('div', { class: 'who-main' }, h('h2', null, e.name), h('span', { class: 'muted' }, e.title), cap(engineLabel(e).toLowerCase()), e.where ? h('span', { class: 'where' }, e.where) : null),
         h('div', { class: 'who-side' }, h('button', { class: 'close', type: 'button', title: 'Back to the company', onclick: closePanel }, '×'), statusPill(e))),
       h('div', { class: 'tabs' }, tab('chat', 'talk'), tab('work', 'work'), tab('about', 'about'), tab('profile', 'profile')),
       ...body);

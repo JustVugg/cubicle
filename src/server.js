@@ -54,6 +54,7 @@ export async function start({ port = 4747, data = path.join(os.homedir(), '.cubi
   const company = new Company(data);
   company.detected = await detect();
   const streams = new Set();
+  setInterval(() => company.tick(), 20000).unref(); // the day goes on whether or not anyone is looking
   const tell = (event) => { const line = `data: ${JSON.stringify(event)}\n\n`; for (const res of streams) res.write(line); };
   company.on('state', () => tell({ type: 'state', state: company.state() }));
   company.on('entry', (id, entry) => tell({ type: 'entry', id, entry }));
