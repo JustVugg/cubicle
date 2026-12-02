@@ -1034,6 +1034,33 @@
       this.draw(now);
     }
 
+    /**
+     * Evening and night, by the clock of this computer. The lawn goes under a veil of ink dots;
+     * the buildings keep their lights on, and so do the lamps, the kiosk and the courts.
+     */
+    night(dark) {
+      const C = window.Cubicle, w = this.vw, h = this.vh, cam = this.cam, cx = Math.round(cam.x), cy = Math.round(cam.y);
+      if (!this.veil || this.veil.width !== w || this.veil.height !== h) { this.veil = document.createElement('canvas'); this.veil.width = w; this.veil.height = h; }
+      const v = this.veil.getContext('2d'), level = Math.max(1, Math.round(dark * 10));
+      const dots = (lv) => { const p = v.createPattern(C.veilTile(lv, RAMP[0]), 'repeat'); v.save(); v.translate(-(((cx % 4) + 4) % 4), -(((cy % 4) + 4) % 4)); v.fillStyle = p; return () => v.restore(); }; // the dots stay on the ground as the camera moves
+      v.globalCompositeOperation = 'source-over'; v.clearRect(0, 0, w, h);
+      let done = dots(level); v.fillRect(0, 0, w + 8, h + 8); done();
+      v.globalCompositeOperation = 'destination-out';
+      const pool = (x, y, r) => { // full light, then a ring where only half the dots are taken away
+        done = dots(8); v.beginPath(); v.arc(x + (((cx % 4) + 4) % 4), y + (((cy % 4) + 4) % 4), r * 1.5, 0, 7); v.fill(); done();
+        v.fillStyle = '#000'; v.beginPath(); v.arc(x, y, r, 0, 7); v.fill();
+      };
+      v.fillStyle = '#000';
+      for (const b of BUILDINGS) v.fillRect(b.x0 * T - cx, b.y0 * T - cy - 6, (b.x1 - b.x0 + 1) * T, (b.y1 - b.y0 + 1) * T + 6); // lights on inside
+      for (const f of FURNITURE) if (f.kind === 'lamp') pool(f.x * T + 4 - cx, f.y * T + 14 - cy, 30);
+      v.fillRect(MONUMENT.x * T - 6 - cx, (MONUMENT.y - 1) * T - 4 - cy, MONUMENT.w * T + 12, 2 * T + 14); // the company sign is lit from below
+      pool(SCRUM.x * T + 8 - cx, SCRUM.y * T - 6 - cy, 22); // so is the board
+      pool(36 * T - cx, 7.5 * T - cy, 26); // the kiosk
+      pool((COURT.x0 + COURT.x1 + 1) / 2 * T - cx, (COURT.y0 + COURT.y1 + 1) / 2 * T - cy, 62); pool((HOOPS.x0 + HOOPS.x1) / 2 * T - cx, (HOOPS.y0 + HOOPS.y1 + 1) / 2 * T - cy, 44); pool(25.8 * T - cx, 15.2 * T - cy, 26); // the courts are floodlit
+      if (this.opts.interactive) pool(this.player.x * T + 8 - cx, this.player.y * T + 6 - cy, 15); // and you carry a little light of your own
+      this.g.drawImage(this.veil, 0, 0);
+    }
+
     aimCamera() {
       const p = this.player;
       const clampAxis = (center, view, lo, hi) => (view >= hi - lo ? (lo + hi - view) / 2 : Math.max(lo, Math.min(hi - view, center - view / 2)));
@@ -1174,6 +1201,8 @@
       items.sort((a, b) => a.y - b.y);
       for (const it of items) it.draw();
       g.restore();
+      const dark = this.opts.lively ? 0 : window.Cubicle.daylight().dark; // the pictures on the landing page are always by day
+      if (dark > 0.05) this.night(dark);
       if (this.fade) g.drawImage(this.fade, 0, this.vh - this.fade.height);
       if (this.fadeTop) { g.save(); g.translate(0, this.fadeTop.height); g.scale(1, -1); g.drawImage(this.fadeTop, 0, 0); g.restore(); }
 

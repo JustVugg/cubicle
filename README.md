@@ -135,6 +135,12 @@ People who have nothing to do walk out and play. Press <kbd>E</kbd> on a court a
 | **Volleyball, two against two** | **Ping-pong** |
 | ![Volleyball](docs/volley.gif) | ![Ping-pong](docs/pingpong.gif) |
 
+The campus keeps this computer's time. In the evening the lawn goes under a veil of dots, at night the offices, the lamps and the courts are lit, and the people who work there know what time it is.
+
+| Night on the campus | A game in the evening |
+|---|---|
+| ![Night](docs/night.png) | ![Volleyball at night](docs/night-volley.png) |
+
 | Key | On the campus |
 |---|---|
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or click | walk |

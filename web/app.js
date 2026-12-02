@@ -204,6 +204,7 @@ window.Cubicle.connect().then(function (source) {
     const { tasks, usage, notices } = state();
     const used = Object.entries((usage && usage.today) || {}).filter(([, n]) => n).map(([id, n]) => `${n} ${engineById(id).name}`).join(' · ');
     fill($counts, chip('blocked', 'need your OK'), chip('needs_you', 'waiting for you'), chip('working', 'working'), chip('idle', 'free'),
+      (() => { const d = new Date(), t = C.daylight(); return h('span', { class: 'chip quiet', title: 'The time on this computer: the campus follows it' }, `${String(Math.floor(t.hour)).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${t.part}`); })(),
       used ? h('span', { class: 'chip quiet', title: 'Requests sent today, by engine' }, `today: ${used}`) : null,
       (notices || []).map((n) => h('span', { class: 'chip warn' }, n.text)));
     const toSee = (tasks || []).filter((t) => t.state === 'review' || t.state === 'idea').length;
@@ -855,6 +856,7 @@ window.Cubicle.connect().then(function (source) {
   if (!source.demo && source.setSettings && state().settings.lang !== navigator.language) source.setSettings({ lang: navigator.language });
   view.minimap($map);
   setInterval(() => { view.minimap($map); leftTheDesk(); }, 200);
+  setInterval(renderBar, 30000); // the clock
   $map.addEventListener('click', (ev) => { const r = $map.getBoundingClientRect(); view.walkToMap((ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height); });
   document.getElementById('zoom-in').addEventListener('click', () => view.zoomBy(1));
   document.getElementById('zoom-out').addEventListener('click', () => view.zoomBy(-1));

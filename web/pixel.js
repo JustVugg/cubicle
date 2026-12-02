@@ -162,6 +162,28 @@
   }
 
   /** A 4x4 dither tile as a data URL: `level` of 16 pixels in colour a, the rest in b (or clear). */
+  /**
+   * What time of day it is on this computer: how dark it is outside (0 broad day, 1 deep night)
+   * and what one would call it. `#hour=22.5` in the address forces an hour, for looking at the night at noon.
+   */
+  function daylight() {
+    const forced = (location.hash.match(/hour=([\d.]+)/) || [])[1], d = new Date();
+    const h = forced !== undefined ? Number(forced) % 24 : d.getHours() + d.getMinutes() / 60;
+    const dark = h < 5.5 || h >= 20.5 ? 1 : h < 7.5 ? 1 - (h - 5.5) / 2 : h < 17.5 ? 0 : (h - 17.5) / 3;
+    const part = h < 5.5 ? 'night' : h < 7.5 ? 'dawn' : h < 12 ? 'morning' : h < 17.5 ? 'afternoon' : h < 20.5 ? 'evening' : 'night';
+    return { dark, part, hour: h };
+  }
+  /** Darkness in this house's manner: not a tint, a veil of ink dots, thicker as the night comes on. Returns a 4x4 tile. */
+  const veils = {};
+  function veilTile(level, color) {
+    const key = level + color;
+    if (veils[key]) return veils[key];
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const g = c.getContext('2d'); g.fillStyle = color;
+    for (let i = 0; i < 16; i++) if (BAYER[i] < level) g.fillRect(i % 4, (i / 4) | 0, 1, 1);
+    return (veils[key] = c);
+  }
+
   function ditherURL(a, b, level) {
     const c = document.createElement('canvas');
     c.width = c.height = 4;
@@ -185,6 +207,6 @@
   }
 
   window.Cubicle = Object.assign(window.Cubicle || {}, {
-    RAMP, WARM, PAPER, ACCENT, ACCENT_DARK, BAYER, K, W, R, toneColor, dither, ditherURL, installDither, drawText, textWidth, makeSprite, sprite, blit, MARK, drawMark,
+    RAMP, WARM, PAPER, ACCENT, ACCENT_DARK, BAYER, K, W, R, toneColor, daylight, veilTile, dither, ditherURL, installDither, drawText, textWidth, makeSprite, sprite, blit, MARK, drawMark,
   });
 })();

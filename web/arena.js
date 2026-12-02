@@ -148,27 +148,34 @@
     /** Sky, the far campus and the mowed lawn running to the horizon. */
     backdrop(g) {
       const c = this.cam, h = Math.round(c.h);
+      const dark = C.daylight().dark, night = dark > 0.6; // the sky follows this computer's clock
       const sky = g.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, W(6)); sky.addColorStop(1, W(5.1));
+      if (night) { sky.addColorStop(0, K(0.2)); sky.addColorStop(1, K(1.3)); } else { sky.addColorStop(0, W(6 - dark * 2.2)); sky.addColorStop(1, W(5.1 - dark * 3)); }
       g.fillStyle = sky; g.fillRect(0, 0, VW, h);
-      for (const [x, y, w] of [[30, 14, 44], [150, 24, 60], [250, 10, 38], [96, 38, 30]]) { g.fillStyle = W(6); g.fillRect(x, y, w, 5); g.fillRect(x + 8, y - 3, w - 20, 3); }
+      if (night) { // stars, and a moon
+        let s = 7; const rnd = () => { s = (s * 1103515245 + 12345) >>> 0; return (s >>> 8) / 16777216; };
+        g.fillStyle = W(6); for (let i = 0; i < 46; i++) g.fillRect(Math.floor(rnd() * VW), Math.floor(rnd() * (h - 26)), 1, 1);
+        g.fillRect(262, 9, 9, 9); g.fillStyle = K(0.2); g.fillRect(266, 9, 6, 6);
+      }
+      this.dark = dark;
+      for (const [x, y, w] of night ? [] : [[30, 14, 44], [150, 24, 60], [250, 10, 38], [96, 38, 30]]) { g.fillStyle = W(6); g.fillRect(x, y, w, 5); g.fillRect(x + 8, y - 3, w - 20, 3); }
       for (const [x, w, hh] of [[20, 70, 20], [120, 46, 15], [214, 84, 23]]) { // the offices, far away
         g.fillStyle = W(1); g.fillRect(x - 2, h - hh - 3, w + 4, 4);
-        g.fillStyle = W(5.6); g.fillRect(x, h - hh, w, hh);
-        g.fillStyle = K(2.4); for (let i = 6; i < w - 8; i += 14) g.fillRect(x + i, h - hh + 5, 8, 6);
+        g.fillStyle = W(night ? 1.4 : 5.6); g.fillRect(x, h - hh, w, hh);
+        g.fillStyle = night ? ACCENT : K(2.4); for (let i = 6; i < w - 8; i += 14) g.fillRect(x + i, h - hh + 5, 8, 6);
       }
       let seed = 11;
       const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return (seed >>> 8) / 16777216; };
       for (let i = 0; i < 26; i++) { // trees along the hedge
         const x = Math.floor(rnd() * VW), s = 9 + Math.floor(rnd() * 12), pine = rnd() < 0.6;
-        g.fillStyle = K(pine ? 0.7 : 1);
+        g.fillStyle = K(night ? (pine ? 0.15 : 0.3) : pine ? 0.7 : 1);
         if (pine) for (let j = 0; j < s; j++) g.fillRect(x - Math.ceil((j + 1) * 0.36), h - s + j - 2, Math.ceil((j + 1) * 0.72), 1);
         else { g.fillRect(x - s / 3, h - s - 1, s / 1.5, s - 3); g.fillRect(x - s / 2, h - s + 3, s, s - 9); }
       }
-      g.fillStyle = K(1); g.fillRect(0, h - 3, VW, 4);
+      g.fillStyle = K(night ? 0.3 : 1); g.fillRect(0, h - 3, VW, 4);
       for (let y = h + 1; y < VH; y++) { // lawn, in mowing stripes that widen toward you
         const z = (c.y * c.f) / (y - c.h);
-        g.fillStyle = K(Math.floor((z + c.z + 440) / 2.2) % 2 ? 2.25 : 2); // the stripes stay on the ground when the camera walks
+        g.fillStyle = K(Math.floor((z + c.z + 440) / 2.2) % 2 ? 2.25 - dark * 1.0 : 2 - dark * 0.95); // the stripes stay on the ground when the camera walks; the lawn goes dark with the evening
         g.fillRect(0, y, VW, 1);
       }
     }

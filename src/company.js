@@ -401,7 +401,8 @@ export class Company extends EventEmitter {
   /** What someone is told at the top of every turn, so they know their own day. */
   bearings(e) {
     const day = (e.day || []).slice(-8).map((d) => `- ${clock(d.t)} ${d.text}`);
-    return `Background, the way anyone knows where they are sitting: right now you are ${this.whereabouts(e)}.${day.length ? ` Earlier today:\n${day.join('\n')}` : ''}\nThis is only for when the conversation is about it (where are you, what did you do, how was the day). Otherwise leave it out completely: never open a reply with where you are, and never list your day unprompted.`;
+    const h = new Date().getHours() + new Date().getMinutes() / 60, part = h < 5.5 ? 'the middle of the night' : h < 7.5 ? 'dawn' : h < 12 ? 'morning' : h < 17.5 ? 'afternoon' : h < 20.5 ? 'evening' : 'night';
+    return `Background, the way anyone knows where they are sitting: it is ${clock(Date.now())}, ${part}${h < 7.5 || h >= 20.5 ? ', dark outside, the lamps and the office lights are on' : ''}. Right now you are ${this.whereabouts(e)}.${day.length ? ` Earlier today:\n${day.join('\n')}` : ''}\nThis is only for when the conversation is about it (where are you, what did you do, how was the day). Otherwise leave it out completely: never open a reply with where you are, and never list your day unprompted.`;
   }
 
   /** Time passes. People with nothing to do take a break now and then, alone or with a colleague, and come back. */
