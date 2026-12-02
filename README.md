@@ -15,6 +15,7 @@
 <p align="center">
   <a href="#run-it">Run it</a> ·
   <a href="#what-you-do-in-it">What you do in it</a> ·
+  <a href="#which-engines-you-can-use">Engines</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#the-campus">The campus</a> ·
   <a href="#safety">Safety</a>
@@ -91,20 +92,25 @@ Walk into the meeting room. Three things to do there:
 | ![Someone presents](docs/demo-show.png) | ![Everyone reports](docs/meeting-listen.png) | ![You present](docs/meeting-speak.png) |
 | Someone shows you slides of what they did. What you tell them, they act on when the meeting ends. | Everyone comes in and says what they are on and what blocks them. | Write it, stand up, say it. They answer. |
 
-## The engines
+## Which engines you can use
 
-| Engine | Today | Models | Asks before a risky command |
+To use Cubicle you need at least one of these on your computer. Each person you hire runs on one of them, and you choose which, and which model, person by person.
+
+| Engine | What you need | Models | Asks before a risky command |
 |---|---|---|---|
-| **Claude Code** | works | Default, Fable, Opus, Sonnet, Haiku | yes |
-| **Codex** | works | whatever your Codex lists | no: its access level decides (read only, edit in its folder, full) |
-| **Ollama, LM Studio, llama.cpp, colibrì** | works when the engine is running on this computer (tried with Ollama) | the models that engine has on this computer | yes |
-| OpenRouter | later | | |
+| **Claude Code** | installed and signed in with your subscription | Default, Fable, Opus, Sonnet, Haiku | yes |
+| **Codex** | installed and signed in with your ChatGPT account | whatever your Codex lists | no: its access level decides (read only, edit in its folder, full) |
+| **Ollama** | running on this computer, with a model downloaded | the models it has on this computer | yes |
+| **LM Studio** | its local server switched on | the models it has loaded | yes |
+| **llama.cpp** | `llama-server` running | the model it was started with | yes |
+| **colibrì** | its server running | the models it serves | yes |
 
-Local engines only give words back, so Cubicle gives them hands: a small loop that lets the model read, search, write and run things in its own folder, under the same permissions as everyone else. Models that live on someone else's computer ("cloud" models in Ollama) are left out. A small model on a laptop is slow: expect minutes, not seconds.
-Another address: `CUBICLE_LLAMACPP_URL=http://127.0.0.1:9000/v1` (also `_OLLAMA_`, `_LMSTUDIO_`, `_COLIBRI_`).
+Cubicle looks for all of them when it starts and shows only what it finds. Nothing else is needed: no account with Cubicle, no API key.
 
-Cubicle starts the program you are already signed in to, for one turn at a time.
-API keys are removed from the environment before an engine starts, so the work goes on your subscription and nothing is billed to a key.
+- **Claude Code and Codex** are started for one turn at a time, as the program you are already signed in to. API keys are removed from the environment first, so the work goes on your subscription and nothing is billed to a key.
+- **Local engines** only give words back, so Cubicle gives them hands: a small loop that lets the model read, search, write and run things in its own folder, under the same permissions as everyone else. They cost nothing per request, but a small model on a laptop is slow: expect minutes, not seconds. Models that live on someone else's computer ("cloud" models in Ollama) are left out.
+- Tried so far: Claude Code, Codex and Ollama. LM Studio, llama.cpp and colibrì use the same protocol but have not been tried yet.
+- A local engine on another address: `CUBICLE_LLAMACPP_URL=http://127.0.0.1:9000/v1` (also `_OLLAMA_`, `_LMSTUDIO_`, `_COLIBRI_`).
 
 ## How it works
 
@@ -184,18 +190,6 @@ site/   the landing page
 test/   the server's tests
 docs/   screenshots and recordings
 ```
-
-## What is next
-
-- [x] Claude Code and Codex, a model per person
-- [x] Branch per developer, permissions, the secretary
-- [x] Merge from the desk, presentations in the meeting room
-- [x] Games with the people who are free, two against two
-- [x] The board, the handbook, alerts, voice, what it costs
-- [x] Local engines: Ollama, LM Studio, llama.cpp, colibrì
-- [ ] Connectors (MCP) per person
-- [ ] OpenRouter
-- [ ] A hosted version
 
 ## License
 
