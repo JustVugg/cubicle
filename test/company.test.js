@@ -309,3 +309,29 @@ test('everyone has a day of their own: they know where they are, and so does the
   assert.equal(ada.doing, null);
   assert.ok(ada.day.some((d) => d.text === 'worked on: Fix the build'));
 });
+
+test('what they remember and how they get on outlast any one conversation', async () => {
+  const { c, by, quiet, seen } = await company((who, prompt) => {
+    if (/cane/.test(prompt)) return 'Che bel nome.\nREMEMBER: the founder has a dog called Lupo\nFEEL Linus: quick, but he never writes tests';
+    if (/Review a colleague/.test(prompt)) return 'Not yet.\nVERDICT: CHANGES: add a test';
+    return `${who} here.`;
+  });
+  const ada = by('Ada'), linus = by('Linus'), grace = by('Grace');
+  c.send(ada.id, 'ho un cane che si chiama Lupo');
+  await quiet();
+  assert.deepEqual(ada.memory.map((m) => m.text), ['the founder has a dog called Lupo']);
+  assert.equal(ada.ties[linus.id].note, 'quick, but he never writes tests');
+  c.afresh(ada.id); // the conversation is put away: the memory is not
+  c.send(ada.id, 'hello');
+  await quiet();
+  const told = seen[seen.length - 1].system;
+  assert.match(told, /What you remember[^\n]*\n- the founder has a dog called Lupo/);
+  assert.match(told, /Linus \(Developer\): [^\n]*what you think: quick, but he never writes tests/);
+  assert.match(told, /You live here/);
+  c.addTask({ title: 'Wire the API', owner: ada.id }); // the tester sends it back: that leaves a mark
+  await quiet();
+  assert.ok(ada.ties[grace.id].score <= 0);
+  assert.match(ada.ties[grace.id].last, /Grace sent back your work/);
+  c.forget(ada.id, 0);
+  assert.equal(ada.memory.length, 0);
+});

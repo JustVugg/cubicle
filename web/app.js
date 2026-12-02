@@ -341,6 +341,10 @@ window.Cubicle.connect().then(function (source) {
         fact('known for', s.quirk.replace(/^you /, '').replace(/\byour\b/g, 'their').replace(/\byou\b/g, 'they')),
         fact('on a break', GAME[s.sport]),
         fact('you two', b.games ? `${b.games} game${b.games === 1 ? '' : 's'} on the campus: ${b.won} to ${e.name}, ${b.lost} to you` : 'no games together yet')),
+      e.memory && e.memory.length ? [cap('remembers'), h('ul', { class: 'day' }, e.memory.map((m, i) => h('li', null, m.text, source.forget ? h('button', { class: 'link', type: 'button', title: 'They forget this', onclick: () => source.forget(e.id, i) }, 'forget') : null)))] : null,
+      (() => { const others = state().employees.filter((x) => x.id !== e.id); if (!others.length) return null;
+        const word = (s) => (s >= 4 ? 'close friends' : s >= 2 ? 'get on well' : s >= 0 ? 'colleagues' : 'some friction');
+        return [cap('with the others'), h('ul', { class: 'day ties' }, others.map((x) => { const t = (e.ties || {})[x.id] || { score: 0 }; return h('li', null, h('b', null, x.name), h('span', { class: t.score < 0 ? 'cold' : t.score >= 2 ? 'warm' : '' }, word(t.score)), t.note || t.last ? h('small', null, t.note || t.last.replace(/\byou\b/g, 'they').replace(/\byour\b/g, 'their')) : null); }))]; })(),
       cap('today'),
       e.day && e.day.length ? h('ul', { class: 'day' }, e.day.slice(-10).map((d) => h('li', null, h('time', null, timeOf(d.t)), d.text))) : h('p', { class: 'muted' }, 'Nothing yet today.'),
       h('div', { class: 'quick flat' }, ['How are you today?', 'What did you do at the weekend?', 'What do you really think of the project?'].map((q) => h('button', { class: 'chipbtn', type: 'button', onclick: () => ask(q) }, q))),

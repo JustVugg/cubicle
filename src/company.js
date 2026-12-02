@@ -40,7 +40,7 @@ const SLIDES_FORM = [
 const LIMIT = /rate.?limit|usage limit|quota|limit reached|too many requests|\b429\b|overloaded/i;
 const today = () => new Date().toISOString().slice(0, 10);
 /** What someone said, without the lines that are instructions to Cubicle. */
-const tidy = (words) => beforeSlides(words).split('\n').filter((l) => !/^\s*(ASK\s+[^:\n]{1,40}:|NOTE:|PROPOSE:|DO:|HANDBOOK\s*$)/.test(l)).join('\n').trim().replace(/^QUESTION:\s*/gm, '');
+const tidy = (words) => beforeSlides(words).split('\n').filter((l) => !/^\s*(ASK\s+[^:\n]{1,40}:|FEEL\s+[^:\n]{1,40}:|NOTE:|REMEMBER:|PROPOSE:|DO:|HANDBOOK\s*$)/.test(l)).join('\n').trim().replace(/^QUESTION:\s*/gm, '');
 // What an invitation from the founder sounds like, in the languages we have seen them use, and where it leads.
 const INVITES = [[/\b(bici|bike|biking|pedal\w*|ride)\b/i, 'ride'], [/\b(caff[eè]|coffee|espresso)\b/i, 'coffee'], [/ping.?pong|table tennis/i, 'ping-pong'], [/\b(pallavolo|volley\w*)\b/i, 'volleyball'], [/\b(basket\w*|canestro|hoops)\b/i, 'basketball'],
   [/\b(laghetto|lago|pond|lake)\b/i, 'pond'], [/\b(panchina|bench)\b/i, 'bench'],
@@ -230,7 +230,7 @@ export class Company extends EventEmitter {
       engine, model: text(d.model || 'default', 60), permission: pick(d.permission, ['ask', 'edits', 'full'], 'edits'),
       look: { skin: d.look?.skin | 0, hair: d.look?.hair | 0, style: d.look?.style | 0, shirt: d.look?.shirt | 0, extra: d.look?.extra | 0 },
       status: 'idle', activity: '', pending: [], changes: [], branch: null, sessionId: null, allowed: [],
-      soul: cleanSoul(d.soul), bond: { games: 0, won: 0, lost: 0, last: '' },
+      soul: cleanSoul(d.soul), bond: { games: 0, won: 0, lost: 0, last: '' }, memory: [], ties: {},
     };
     await this.workspace(e);
     this.data.employees.push(e);
@@ -319,6 +319,55 @@ export class Company extends EventEmitter {
     this.save(); this.changed(); this.pump();
   }
 
+  // ------------------------------------------------- memories and colleagues
+  // What someone remembers lasts longer than any one conversation, and so does
+  // how they get on with each of the others: it grows out of what really happens.
+
+  /** REMEMBER lines in a reply: things about the founder, or about themselves, worth keeping for good. */
+  takeMemories(e, answer) {
+    e.memory ||= [];
+    for (const m of [...answer.matchAll(/^\s*REMEMBER:\s*(.+)$/gm)].slice(0, 3)) {
+      const fact = text(m[1], 240).trim();
+      if (!fact || e.memory.some((x) => x.text.toLowerCase() === fact.toLowerCase())) continue;
+      e.memory.push({ t: Date.now(), text: fact });
+      if (e.memory.length > 40) e.memory.shift();
+      this.log(e.id, { kind: 'tool', text: `will remember: ${fact}` });
+    }
+  }
+
+  forget(id, at) {
+    const e = this.get(id);
+    if (!e || !e.memory || !e.memory[at]) return;
+    e.memory.splice(at, 1);
+    this.save(); this.changed();
+  }
+
+  /** How one person stands with another, moved a little by something that happened. */
+  tie(a, b, delta, why) {
+    if (!a || !b || a.id === b.id) return;
+    a.ties ||= {};
+    const t = (a.ties[b.id] ||= { score: [...(a.id + b.id)].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 2, note: '', last: '' }); // a first impression, the same every time
+    t.score = Math.max(-3, Math.min(6, t.score + delta));
+    if (why) t.last = short(why, 120);
+  }
+
+  /** In words, for themselves and for the page. */
+  standingWith(a, b) {
+    const t = (a.ties || {})[b.id], score = t ? t.score : 0;
+    const how = score >= 4 ? 'a close friend here' : score >= 2 ? 'you get on well' : score >= 0 ? 'a colleague you do not know well yet' : 'there is some friction between you';
+    return `${b.name} (${b.title}): ${how}${t && t.last ? `; lately: ${t.last}` : ''}${t && t.note ? `; what you think: ${t.note}` : ''}`;
+  }
+
+  /** FEEL lines: what they have come to think of a colleague, in their own words. */
+  takeFeelings(e, answer) {
+    for (const m of [...answer.matchAll(/^\s*FEEL\s+([^:\n]{1,40}):\s*(.+)$/gm)].slice(0, 2)) {
+      const who = this.data.employees.find((x) => x.id !== e.id && x.name.toLowerCase() === m[1].trim().toLowerCase());
+      if (!who) continue;
+      this.tie(e, who, 0);
+      e.ties[who.id].note = text(m[2], 160).trim();
+    }
+  }
+
   // -------------------------------------------------------------- the day
   // Where everyone is and what they have done today is kept here, not made up
   // by the page: so they know it themselves when asked, and the founder can see it.
@@ -335,8 +384,9 @@ export class Company extends EventEmitter {
     const was = e.doing ? e.doing.what : 'desk';
     if (what === was && what === 'desk') return;
     const names = (others || []).map((x) => x.name);
-    if (what === 'desk') { e.doing = null; e.freeSince = Date.now(); e.breakIn = between(6, 14) * 60000; this.diary(e, `came back to the desk from being ${PLACES[was] || 'out'}`); }
-    else { e.doing = { what, t: Date.now(), since: Date.now(), by, with: names }; this.diary(e, `went ${PLACES[what].replace(/^(at|by|on) /, 'to ').replace(/^out /, 'out ')}${by === 'you' ? ' with the founder' : names.length ? ` with ${names.join(' and ')}` : ''}`); }
+    const at = this.at || Date.now(); // the moment it happens: the tick's own time when time is being passed by hand
+    if (what === 'desk') { e.doing = null; e.freeSince = at; e.breakIn = between(6, 14) * 60000; this.diary(e, `came back to the desk from being ${PLACES[was] || 'out'}`); }
+    else { e.doing = { what, t: at, since: at, by, with: names }; this.diary(e, `went ${PLACES[what].replace(/^(at|by|on) /, 'to ').replace(/^out /, 'out ')}${by === 'you' ? ' with the founder' : names.length ? ` with ${names.join(' and ')}` : ''}`); }
   }
 
   /** Where someone is right now, in words: for the page (third person) or for themselves. */
@@ -357,6 +407,7 @@ export class Company extends EventEmitter {
   /** Time passes. People with nothing to do take a break now and then, alone or with a colleague, and come back. */
   tick(now = Date.now()) {
     if (!this.data.company) return;
+    this.at = now;
     let moved = false;
     const free = (e) => (e.status === 'idle' || e.status === 'needs_you') && !this.runtime(e.id).running && !this.runtime(e.id).queue.length && !(this.meeting && this.meeting.attendees.includes(e.id));
     for (const e of this.data.employees) {
@@ -367,14 +418,17 @@ export class Company extends EventEmitter {
         if (!free(e) || now - d.t > limit) { this.go(e, 'desk'); moved = true; }
       } else if (free(e) && e.role !== 'secretary' && now - e.freeSince > e.breakIn) {
         const sport = { v: 'volleyball', p: 'ping-pong', b: 'basketball' }[e.soul && e.soul.sport] || 'ping-pong';
-        const mate = this.data.employees.find((x) => x.id !== e.id && !x.doing && x.role !== 'secretary' && free(x) && now - (x.freeSince || now) > 60000 && Math.random() < 0.5);
+        // a break is better with someone: more often with the ones they get on with
+        const mate = this.data.employees.filter((x) => x.id !== e.id && !x.doing && x.role !== 'secretary' && free(x) && now - (x.freeSince || now) > 60000)
+          .sort((a, b) => ((e.ties || {})[b.id] || { score: 0 }).score - ((e.ties || {})[a.id] || { score: 0 }).score).find((x) => Math.random() < 0.3 + 0.1 * Math.max(0, ((e.ties || {})[x.id] || { score: 0 }).score));
         const what = mate || Math.random() < 0.45 ? sport : ['coffee', 'pond', 'bench'][Math.floor(Math.random() * 3)];
         const stay = between(2, 4) * 60000;
         this.go(e, what, 'self', mate ? [mate] : []); e.doing.stay = stay;
-        if (mate) { this.go(mate, what, 'self', [e]); mate.doing.stay = stay; }
+        if (mate) { this.go(mate, what, 'self', [e]); mate.doing.stay = stay; const did = `you spent a break together ${PLACES[what]}`; this.tie(e, mate, 1, did); this.tie(mate, e, 1, did); }
         moved = true;
       }
     }
+    this.at = null;
     if (moved) { this.save(); this.changed(); }
   }
 
@@ -689,7 +743,7 @@ export class Company extends EventEmitter {
     const lines = [
       `You are ${e.name}, ${e.title} at ${co.name}, a small company run by one founder. The person writing to you is the founder: talk to them directly, as "you", never about them in the third person.`,
       e.brief ? `Your job: ${e.brief}` : '',
-      others.length ? `Your colleagues: ${others.join(', ')}.` : 'You are the only one here for now.',
+      others.length ? `Your colleagues, and how you stand with each:\n${this.data.employees.filter((x) => x.id !== e.id).map((x) => `- ${this.standingWith(e, x)}`).join('\n')}` : 'You are the only one here for now.',
     ];
     const tongue = this.data.settings.lang && new Intl.DisplayNames(['en'], { type: 'language' }).of(this.data.settings.lang.slice(0, 2));
     if (tongue && tongue !== 'English') lines.push(`The founder's language is ${tongue}. Speak ${tongue} with them and in meetings, unless they write to you in another language. Code, commit messages and file names stay in English.`);
@@ -705,11 +759,14 @@ export class Company extends EventEmitter {
       'A few words like "bike ride?", "coffee?", "let us get some air", "a game of ping-pong?" are the founder inviting you, you and them, now. Say yes far more often than no: work can wait ten minutes, and the founder is asking. Answer like a colleague would, in a line, and when you go, end your reply with one of these lines and you really get up and go:',
       'DO: ride (a bike ride with the founder) | DO: walk (walk along with them) | DO: coffee (the kiosk) | DO: pond | DO: bench | DO: volleyball | DO: ping-pong | DO: basketball | DO: desk (back to work)',
       'You are told, as background, where you are right now and what you have done today. That is your real day: when the founder asks about it, answer from it and never invent a different one. When they ask about anything else, it does not belong in your answer.',
-      'You also have a life outside this place: a home not far from the campus, people and things you care about. Small details about it are yours to make up the first time someone asks, as long as they fit who you are and you keep to them afterwards. Answer personal questions the way a person would: briefly, to the point of what was asked.',
+      'You live here. Everyone at the company has a room of their own on the campus, above the offices: this is home, nobody goes anywhere in the evening and nobody has anywhere else to go back to. You still have a past, a family somewhere, things you care about. Small details about your life are yours to make up the first time someone asks, as long as they fit who you are and you keep to them afterwards. Answer personal questions the way a person would: briefly, to the point of what was asked.',
+      'Your memory outlasts this conversation only through what you choose to keep. When the founder tells you something about themselves, or you say something new about your own life, end your reply with a line of this form (work facts go in the handbook with NOTE, not here):', 'REMEMBER: <one fact, in one line>',
+      'Your colleagues are people too and you have opinions about them, which change with what happens. When your opinion of one has really changed, you may record it with a last line: FEEL <name>: <what you think of them now, in a few words>',
       'Have initiative. If something is unclear, or you would have to guess what the founder wants, do not guess: ask them, with a last line of this form, and stop there:', 'QUESTION: <one clear question>',
       'And when you see something worth doing that nobody asked for (a bug, a risk, the obvious next step), propose it with a line of this form; it goes on the board for the founder to accept:', 'PROPOSE: <the task, in one line>');
     lines.push('When you learn something everyone here should know from now on (a decision the founder made, how something is built, run or tested), end your reply with a line of this form and it goes into the handbook:', 'NOTE: <the fact, in one line>');
     if (e.role !== 'secretary' && others.length) lines.push('When you need something from a colleague to carry on, end your reply with a line of this form and their answer comes back to you. Ask only what you cannot find out yourself:', 'ASK <name>: <your question>');
+    if (e.memory && e.memory.length) lines.push('What you remember, from before this conversation too:', e.memory.map((m) => `- ${m.text}`).join('\n'));
     if (b && b.games) lines.push(`You and the founder also play on the campus: ${b.games} game${b.games === 1 ? '' : 's'} so far. The last time you ${b.last}. You can tease them about it once in a while.`);
     if (e.role === 'secretary') {
       lines.push('You do not write code or change files. When the founder asks for work to be done, split it up and hand each part to the right colleague by ending your reply with one line per assignment, exactly in this form:',
@@ -797,7 +854,7 @@ export class Company extends EventEmitter {
       Object.assign(e, before.status === 'working' ? { status: 'idle', activity: '' } : before);
     } else {
       const deck = this.takeDeck(e, answer), words = tidy(answer);
-      this.takeNotes(e, answer);
+      this.takeNotes(e, answer); this.takeMemories(e, answer); this.takeFeelings(e, answer);
       const q = answer.match(/^\s*QUESTION:\s*(.+)$/m), go = answer.match(/^\s*DO:\s*([a-z-]+)/mi);
       e.question = q ? text(q[1], 400).trim() : null; // something they need from the founder to go on
       if (go && CAMPUS.includes(go[1].toLowerCase())) {
@@ -822,10 +879,13 @@ export class Company extends EventEmitter {
       if (task.answerTo && this.get(task.answerTo)) { // a colleague asked: the answer goes back to them and they carry on
         const asker = this.get(task.answerTo);
         this.log(asker.id, { kind: 'report', text: `${e.name} answered: ${short(words, 500)}` });
+        this.tie(asker, e, 1, `${e.name} helped you with a question`); this.tie(e, asker, 1, `${asker.name} came to you for help`);
         this.enqueue(asker, { from: e.name, depth: task.depth, taskId: task.backTask, reportTo: task.backReport, prompt: `${e.name} answered your question:\n${short(words, 3000)}\n\nCarry on with what you were doing, and finish it.` });
       }
       if (task.reviewOf) {
         const t = this.data.tasks.find((x) => x.id === task.reviewOf), v = answer.match(/^\s*VERDICT:\s*(APPROVE|CHANGES)\b[:\s]*(.*)$/im);
+        const dev = t && this.get(t.owner), ok = v && v[1].toUpperCase() === 'APPROVE';
+        if (dev) { this.tie(dev, e, ok ? 1 : -1, ok ? `${e.name} approved your work on "${short(t.title, 50)}"` : `${e.name} sent back your work on "${short(t.title, 50)}"`); this.tie(e, dev, ok ? 1 : 0, ok ? `${dev.name}'s work on "${short(t.title, 50)}" was good` : `${dev.name}'s work on "${short(t.title, 50)}" needed changes`); }
         if (t && t.review) t.review = { by: e.id, state: v && v[1].toUpperCase() === 'APPROVE' ? 'approve' : 'changes', text: short(v && v[2] ? v[2] : words.replace(/^\s*VERDICT:.*$/im, ''), 600) };
       }
       if (card && card.state === 'doing' && !res.denials.length && !asked.length) { card.result = short(words, 700); card.state = 'review'; await this.reviewBy(e, card); }

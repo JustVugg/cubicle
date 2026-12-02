@@ -417,6 +417,11 @@ textarea::placeholder { color: var(--muted); }
 .who-main .where { font: 11px var(--mono); color: var(--lawn); }
 .day { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .day time { display: inline-block; width: 44px; font: 11px var(--mono); color: var(--lawn); }
+.day li .link { margin-left: 8px; font-size: 11px; }
+.ties li { display: grid; grid-template-columns: 70px auto; gap: 0 8px; }
+.ties span { font: 11px var(--mono); color: var(--muted); }
+.ties span.warm { color: var(--lawn); } .ties span.cold { color: var(--ink); background: var(--accent); justify-self: start; padding: 0 4px; }
+.ties small { grid-column: 2; color: var(--muted); font-size: 12px; }
 .about .lead { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
 .quick.flat { padding: 0; }
 .stage-tip { font: 11px var(--mono); color: var(--mid); display: flex; align-items: center; gap: 5px; }

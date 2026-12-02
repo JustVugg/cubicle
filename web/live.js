@@ -66,6 +66,7 @@
     resolve(id) { post('/api/staff/resolve', { id }); }
     askDeck(id) { post('/api/staff/present', { id }); }
     afresh(id) { post('/api/staff/afresh', { id }); }
+    forget(id, at) { post('/api/staff/forget', { id, at }); }
     diff(id, file) { return fetch(`/api/staff/diff?id=${encodeURIComponent(id)}&path=${encodeURIComponent(file)}`).then((r) => r.json()).catch(() => ({ text: '' })); }
     check(id) { post('/api/staff/check', { id }); }
     addTask(task) { post('/api/tasks/add', task); }
