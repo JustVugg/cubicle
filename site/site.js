@@ -11,7 +11,7 @@
   const views = [new C.WorldView(document.getElementById('hero-world'), {
     hero: true, lively: true,
     arrowKeys: false,
-    onTalk: (seat) => { location.href = '../web/index.html#seat=' + seat; },
+    onTalk: (seat) => { location.href = '../web/index.html?demo#seat=' + seat; },
   })];
   for (const el of document.querySelectorAll('.scene')) {
     const [x, y] = el.dataset.focus.split(',').map(Number);

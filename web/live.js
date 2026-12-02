@@ -133,6 +133,7 @@
 
   /** The real company when the page is served by Cubicle on this computer, the demo otherwise. */
   C.connect = async function () {
+    if (new URLSearchParams(location.search).has('demo')) return new C.DemoSource(); // ?demo: the sample company, even when your own is running here
     if (location.protocol.startsWith('http')) {
       try {
         const r = await fetch('/api/state');
