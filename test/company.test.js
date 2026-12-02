@@ -269,7 +269,7 @@ test('the server only talks to its own page', async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-srv-'));
   const { server, port } = await start({ port: 0, data });
   const ask = (pathname, opts = {}) => new Promise((resolve) => { const req = http.request({ host: '127.0.0.1', port, path: pathname, method: opts.method || 'GET', headers: { Host: `127.0.0.1:${port}`, ...opts.headers } }, (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve({ code: res.statusCode, body: b, to: res.headers.location })); }); req.end(opts.body); });
-  assert.equal((await ask('/')).to, '/web/');
+  assert.equal((await ask('/')).to, '/web/home.html');
   assert.equal((await ask('/web/style.css')).code, 200);
   assert.equal((await ask('/package.json')).code, 404);
   assert.equal((await ask('/site/index.html')).code, 404); // the landing page is not part of the app

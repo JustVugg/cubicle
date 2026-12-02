@@ -41,7 +41,7 @@ cd cubicle
 node bin/cubicle.js
 ```
 
-Open <http://127.0.0.1:4747/>. The first time it asks you to found the company.
+Open <http://127.0.0.1:4747/>. The first screen shows your companies, with the campus of the open one behind them; the first time, it offers to found one.
 You pick everything, you type nothing: name, logo, engines, where the code is, the first team.
 
 | Option | Default | What it does |

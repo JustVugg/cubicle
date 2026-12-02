@@ -133,7 +133,7 @@ export async function start({ port = 4747, data = path.join(os.homedir(), '.cubi
       }
     }
 
-    if (where === '/' || where === '/web') { res.writeHead(302, { Location: '/web/' }).end(); return; } // the pages name their files relative to their own folder
+    if (where === '/' || where === '/web' || where === '/web/') { res.writeHead(302, { Location: '/web/home.html' }).end(); return; } // the first screen; the pages name their files relative to their own folder
     let file = where.endsWith('/') ? where + 'index.html' : where;
     file = path.join(ROOT, file);
     // only the app: the landing page is for people who do not have Cubicle yet, it lives on the web, not in here
