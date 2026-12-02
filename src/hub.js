@@ -42,7 +42,7 @@ export class Hub extends EventEmitter {
 
   get current() { return this.companies.get(this.open); }
 
-  setDetected(list) { this.detected = list; for (const c of this.companies.values()) c.detected = list; }
+  setDetected(list) { this.detected = list; for (const c of this.companies.values()) { c.detected = list; c.resumeWork(); } } // the engines are known: work that a restart cut short can go on
 
   /** Every company that has been founded, for the founder to choose from. */
   list() {

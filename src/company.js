@@ -12,7 +12,8 @@ import { githubClone, githubIdOf } from './github.js';
 const SEATS = 12;
 const MAX_RUNNING = 3; // engines working at once on their own business: kind to the subscription's limits
 const MAX_WITH_FOUNDER = 6; // the founder is never kept waiting behind that: what they say directly goes ahead
-const git = (cwd, ...args) => capture('git', ['-C', cwd, ...args]);
+// Cubicle's own git commands run no hooks and no file watcher: nothing that sits in a project can make them run code.
+const git = (cwd, ...args) => capture('git', ['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, '-c', 'core.fsmonitor=false', '-C', cwd, ...args]);
 const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, max);
 const pick = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
@@ -42,7 +43,7 @@ const SLIDES_FORM = [
 const LIMIT = /rate.?limit|usage limit|quota|limit reached|too many requests|\b429\b|overloaded/i;
 const today = () => new Date().toISOString().slice(0, 10);
 /** What someone said, without the lines that are instructions to Cubicle. */
-const tidy = (words) => beforeSlides(words).split('\n').filter((l) => !/^\s*(ASK\s+[^:\n]{1,40}:|FEEL\s+[^:\n]{1,40}:|TELL\s+[^:\n]{1,40}:|NOTE:|REMEMBER:|PROPOSE:|DO:|HANDBOOK\s*$)/.test(l)).join('\n').trim().replace(/^QUESTION:\s*/gm, '');
+const tidy = (words) => beforeSlides(words).split('\n').filter((l) => !/^\s*(TASK:\s*(NOT )?DONE\b|ASK\s+[^:\n]{1,40}:|FEEL\s+[^:\n]{1,40}:|TELL\s+[^:\n]{1,40}:|NOTE:|REMEMBER:|PROPOSE:|DO:|HANDBOOK\s*$)/.test(l)).join('\n').trim().replace(/^QUESTION:\s*/gm, '');
 // What an invitation from the founder sounds like, in the languages we have seen them use, and where it leads.
 const INVITES = [[/\b(bici|bike|biking|pedal\w*|ride)\b/i, 'ride'], [/\b(caff[eè]|coffee|espresso)\b/i, 'coffee'], [/ping.?pong|table tennis/i, 'ping-pong'], [/\b(pallavolo|volley\w*)\b/i, 'volleyball'], [/\b(basket\w*|canestro|hoops)\b/i, 'basketball'],
   [/\b(laghetto|lago|pond|lake)\b/i, 'pond'], [/\b(panchina|bench)\b/i, 'bench'],
@@ -88,7 +89,7 @@ export class Company extends EventEmitter {
     this.data.decks ||= [];
     this.data.tasks ||= [];
     this.data.usage ||= {};
-    this.data.settings = { autopilot: false, review: true, check: null, ...this.data.settings };
+    this.data.settings = { autopilot: false, review: true, check: null, strict: true, ...this.data.settings };
     this.bookFile = path.join(dir, 'handbook.md');
     this.handbook = '';
     try { this.handbook = fs.readFileSync(this.bookFile, 'utf8'); } catch { /* nothing written yet */ }
@@ -103,6 +104,19 @@ export class Company extends EventEmitter {
       // nobody was working while the server was off
       if (e.status === 'working') { e.status = e.pending.length ? 'blocked' : 'idle'; e.activity = ''; }
       this.loadTranscript(e.id);
+    }
+  }
+
+  /** After a restart: whatever was in the middle of being done is taken up again, the same card, from where it was left. */
+  resumeWork() {
+    if (!this.data.company || this.resumed) return;
+    this.resumed = true;
+    for (const t of this.data.tasks) {
+      const e = this.get(t.owner);
+      if (!e || t.state !== 'doing' || e.pending.length || e.question || this.runtime(e.id).queue.some((q) => q.taskId === t.id)) continue; // waiting for the founder is not "interrupted"
+      if (t.stage === 'planning') { this.plan(t, e); continue; }
+      this.log(e.id, { kind: 'note', text: `Picking up again after a restart: ${t.title}` });
+      this.enqueue(e, { from: 'board', taskId: t.id, prompt: `The company was restarted while you were working on this task:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n${t.files && t.files.length ? `Your files for it: ${t.files.join(', ')}.\n` : ''}\nLook at what you had already done in your folder and carry on from there; do not start over. When it is done, say in two or three lines what you did and how the founder can check it. If you could not finish it, end with a line "TASK: NOT DONE: <what is missing>".` });
     }
   }
 
@@ -156,7 +170,7 @@ export class Company extends EventEmitter {
       handbook: this.handbook,
       usage: { today: this.data.usage[today()] || {}, days: this.data.usage },
       notices: Object.entries(this.notices).filter(([, n]) => n.until > Date.now()).map(([engine, n]) => ({ engine, text: n.text, until: n.until })),
-      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, toldDay, freeSince, breakIn, touched, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
+      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, toldDay, freeSince, breakIn, touched, open, heldFrom, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
       decks: this.data.decks.filter((d) => this.get(d.by)),
       meeting: this.meeting && { ...this.meeting, thinking: this.data.employees.filter((e) => { const rt = this.runtime(e.id); return (rt.task && rt.task.meeting) || rt.queue.some((t) => t.meeting); }).map((e) => e.id) },
     };
@@ -215,7 +229,7 @@ export class Company extends EventEmitter {
     const on = await git(company.project, 'rev-parse', '--abbrev-ref', 'HEAD');
     company.branch = on.ok && on.out !== 'HEAD' ? on.out : null;
     if (!repo.ok) company.note = 'This folder is not a git repository with a first commit, so everyone works in it directly, without branches.';
-    this.data = { company, engines: this.cleanEngines(engines), employees: [], decks: [], tasks: [], usage: this.data.usage || {}, settings: { autopilot: false, review: true, check: null } };
+    this.data = { company, engines: this.cleanEngines(engines), employees: [], decks: [], tasks: [], usage: this.data.usage || {}, settings: { autopilot: false, review: true, check: null, strict: true } };
     this.checks = detectChecks(company.project);
     for (const s of staff || []) await this.hire(s, true);
     this.save();
@@ -272,13 +286,32 @@ export class Company extends EventEmitter {
     fs.mkdirSync(path.dirname(wt), { recursive: true });
     let made = await git(co.project, 'worktree', 'add', '-q', '-b', branch, wt);
     if (!made.ok) made = await git(co.project, 'worktree', 'add', '-q', wt, branch); // the branch was there already
-    if (!made.ok) return;
+    if (!made.ok) { e.noCopy = short(made.err || made.out || 'git could not make it', 200); return; }
+    e.noCopy = null;
     Object.assign(e, { worktree: wt, branch, base: (await git(wt, 'rev-parse', 'HEAD')).out });
   }
 
+  /**
+   * Where someone works. A developer works in a copy of their own and nowhere else:
+   * when that copy is missing they do not fall back on the project itself, they wait. Null means "cannot work now".
+   */
   folderOf(e) {
-    if (e.worktree && fs.existsSync(e.worktree)) return e.worktree;
-    return this.data.company.project;
+    const co = this.data.company;
+    if (e.role === 'secretary' || !co.git) return co.project; // by design: she only reads, or there are no branches at all
+    if (!e.worktree) return null;
+    try { if (fs.statSync(path.join(e.worktree, '.git')).isFile() && fs.realpathSync(e.worktree) !== fs.realpathSync(co.project)) return e.worktree; } catch { /* gone */ }
+    return null;
+  }
+
+  /** Say why someone cannot work, once, and keep their turn for when they can. */
+  hold(e) {
+    const why = e.worktree ? `${e.name}'s own copy of the project is missing (${e.worktree}). Nothing is done in the project itself: put the folder back and the work goes on by itself.`
+      : `${e.name} has no copy of the project of their own${e.noCopy ? ` (${e.noCopy})` : ''}, so nothing is started: a developer never works in the project itself.`;
+    if (e.held === why) return;
+    e.held = why; e.heldFrom = e.status === 'working' ? 'idle' : e.status;
+    Object.assign(e, { status: 'error', activity: 'Their copy of the project is missing' });
+    this.log(e.id, { kind: 'note', text: why });
+    this.changed();
   }
 
   /** What is on someone's branch and not in the project yet: committed or not. */
@@ -350,15 +383,18 @@ export class Company extends EventEmitter {
   async check(id) {
     const e = this.get(id), co = this.data.company;
     const how = this.checks.find((c) => c.label === this.data.settings.check) || this.checks[0];
-    if (!e || !how || (e.check && e.check.state === 'running')) return;
+    if (!e || !how || e.status === 'working' || (e.check && e.check.state === 'running') || this.merging) return;
     const dir = this.folderOf(e), modules = path.join(co.project, 'node_modules');
+    if (!dir) return this.hold(e);
+    if (e.worktree) { const problem = await this.saveBranch(e); if (problem) { e.check = { state: 'fail', label: how.label, tail: problem.text, t: Date.now() }; this.save(); return this.changed(); } } // what is tested is a commit, so that it can be named
     // a fresh copy of the project has no installed packages: borrow the project's, when git ignores them anyway
     if (dir !== co.project && fs.existsSync(modules) && !fs.existsSync(path.join(dir, 'node_modules')) && (await git(dir, 'check-ignore', '-q', 'node_modules')).ok) { try { fs.symlinkSync(modules, path.join(dir, 'node_modules'), 'dir'); } catch { /* it will say what is missing */ } }
     e.check = { state: 'running', label: how.label, t: Date.now() };
     this.changed();
     const r = await capture(how.cmd[0], how.cmd.slice(1), { cwd: dir, timeout: 300000 });
     if (!this.get(id)) return;
-    e.check = { state: r.ok ? 'pass' : 'fail', label: how.label, tail: `${r.out}\n${r.err}`.trim().slice(-2500), t: Date.now() };
+    const commit = e.worktree ? (await git(dir, 'rev-parse', 'HEAD')).out : null;
+    e.check = { state: r.ok ? 'pass' : 'fail', label: how.label, commit, tail: `${r.out}\n${r.err}`.trim().slice(-2500), t: Date.now() };
     this.log(id, { kind: 'note', text: `${how.label} on ${e.branch || 'the project'}: ${r.ok ? 'passed' : 'failed'}.` });
     this.save(); this.changed();
   }
@@ -367,6 +403,7 @@ export class Company extends EventEmitter {
     const s = this.data.settings;
     if (typeof d.autopilot === 'boolean') s.autopilot = d.autopilot;
     if (typeof d.review === 'boolean') s.review = d.review;
+    if (typeof d.strict === 'boolean') s.strict = d.strict;
     if (typeof d.check === 'string' && this.checks.some((c) => c.label === d.check)) s.check = d.check;
     if (typeof d.lang === 'string' && /^[a-zA-Z-]{2,12}$/.test(d.lang)) s.lang = d.lang;
     this.save(); this.changed(); this.pump();
@@ -464,6 +501,7 @@ export class Company extends EventEmitter {
   tick(now = Date.now()) {
     if (!this.data.company) return;
     if (this.data.tasks.some((t) => t.state === 'waiting')) this.release();
+    if (this.data.employees.some((e) => e.held)) this.pump(); // a missing copy may be back
     this.at = now;
     let moved = false;
     const free = (e) => (e.status === 'idle' || e.status === 'needs_you') && !this.runtime(e.id).running && !this.runtime(e.id).queue.length && !(this.meeting && this.meeting.attendees.includes(e.id));
@@ -533,7 +571,7 @@ export class Company extends EventEmitter {
     Object.assign(t, { state: 'doing', owner: e.id, review: null, claimedAt: null, waitsFor: null, duplicate: null });
     this.log(e.id, { kind: 'assigned', from: 'the board', text: t.title });
     if (e.worktree && this.needsPlan(e)) return this.plan(t, e);
-    this.begin(t, e, `A task for you, from the company board:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\nDo it. When it is done, say in two or three lines what you did and how the founder can check it.${this.overlapNote(e, t)}`);
+    this.begin(t, e, `A task for you, from the company board:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\nDo it. When it is done, say in two or three lines what you did and how the founder can check it. If you could not finish it, do not pretend: end with a line "TASK: NOT DONE: <what is missing>" and the task stays open.${this.overlapNote(e, t)}`);
   }
 
   // ------------------------------------------------- one file, one person
@@ -608,7 +646,7 @@ export class Company extends EventEmitter {
       `Now do the task: ${t.title}${t.detail ? '\n' + t.detail : ''}`,
       t.files && t.files.length ? `You said you would change: ${t.files.join(', ')}. Those files are yours for this task and nobody else will touch them. Keep to them: if you find you need another file, say which one on a last line (QUESTION: ...) and stop, do not change it.` : '',
       t.aside ? `Earlier you changed files that a colleague had in hand, and that change was put aside. It is saved as a patch at ${t.aside}: their work is in the project now, so apply your change again on top of it (git apply --3way, or by hand).` : '',
-      'When it is done, say in two or three lines what you did and how the founder can check it.',
+      'When it is done, say in two or three lines what you did and how the founder can check it. If you could not finish it, do not pretend: end with a line "TASK: NOT DONE: <what is missing>" and the task stays open.',
     ].filter(Boolean).join('\n'));
     return true;
   }
@@ -754,17 +792,12 @@ export class Company extends EventEmitter {
       const into = co.branch || 'the project';
       const done = (state, words, files) => { e.merge = { state, text: words, files: files || [], t: Date.now() }; this.log(id, { kind: 'note', text: words }); };
       // first, everything they made is put on their own branch
-      const half = (await git(e.worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).ok; // a merge of the project into their branch was left open
-      if (half) {
-        const left = this.conflicted(e.worktree, lines((await git(e.worktree, 'diff', '--name-only', '--diff-filter=U')).out));
-        if (left.length) return done('conflict', `${e.name} has not finished sorting out: ${left.join(', ')}`, left);
-      }
-      if ((await git(e.worktree, 'status', '--porcelain')).out) {
-        await git(e.worktree, 'add', '-A');
-        const kept = await git(e.worktree, ...(await signer(e.worktree)), 'commit', '-q', '-m', half ? `Merge ${into} into ${e.branch}` : `Work by ${e.name}`);
-        if (!kept.ok) return done('failed', `Could not save ${e.name}'s work on ${e.branch}: ${short(kept.err || kept.out, 200)}`);
-      }
-      const made = await git(co.project, ...(await signer(co.project)), 'merge', '--no-edit', '-m', `Merge ${e.branch}`, e.branch);
+      const problem = await this.saveBranch(e);
+      if (problem) return done(problem.state, problem.text, problem.files);
+      const tip = (await git(e.worktree, 'rev-parse', 'HEAD')).out, how = this.checks.find((c) => c.label === this.data.settings.check) || this.checks[0];
+      // a project that can be checked is only given what passed the check: this very commit, not an earlier one
+      if (how && this.data.settings.strict && !(e.check && e.check.state === 'pass' && e.check.commit === tip)) return done('needs_tests', `Not merged: run ${how.label} on ${e.name}'s branch as it is now, and merge when it passes.`);
+      const made = await git(co.project, ...(await signer(co.project)), 'merge', '--no-edit', '-m', `Merge ${e.branch}`, tip);
       if (made.ok) {
         done('done', `You merged ${e.branch} into ${into}.`);
         for (const x of this.data.employees) await this.refreshChanges(x);
@@ -780,6 +813,20 @@ export class Company extends EventEmitter {
       this.merging = false;
       this.save(); this.changed();
     }
+  }
+
+  /** Put whatever is loose on someone's branch into a commit, so that it can be checked, read and merged. Returns what went wrong, if anything. */
+  async saveBranch(e) {
+    const into = this.data.company.branch || 'the project';
+    const half = (await git(e.worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).ok; // a merge of the project into their branch was left open
+    if (half) {
+      const left = this.conflicted(e.worktree, lines((await git(e.worktree, 'diff', '--name-only', '--diff-filter=U')).out));
+      if (left.length) return { state: 'conflict', text: `${e.name} has not finished sorting out: ${left.join(', ')}`, files: left };
+    }
+    if (!half && !(await git(e.worktree, 'status', '--porcelain')).out) return null;
+    await git(e.worktree, 'add', '-A');
+    const kept = await git(e.worktree, ...(await signer(e.worktree)), 'commit', '-q', '-m', half ? `Merge ${into} into ${e.branch}` : `Work by ${e.name}`);
+    return kept.ok ? null : { state: 'failed', text: `Could not save ${e.name}'s work on ${e.branch}: ${short(kept.err || kept.out, 200)}` };
   }
 
   /** The project moved on in the same places: its latest state is merged into their branch and they settle the conflicts. */
@@ -843,8 +890,9 @@ export class Company extends EventEmitter {
     const found = !e.doing ? 'has walked up to your desk and says to you' : e.doing.by === 'you' ? `is with you, ${PLACES[e.doing.what]}, and says to you` : `has come over to you, ${PLACES[e.doing.what]}, and says to you`;
     const named = this.data.employees.filter((x) => x.id !== e.id && new RegExp(`(^|[^\\p{L}])${x.name.replace(/[^\p{L}\p{N} ]/gu, '')}([^\\p{L}]|$)`, 'iu').test(body)).slice(0, 2);
     const meet = named.length ? `\n\n(The founder mentions ${named.map((x) => x.name).join(' and ')}, who work${named.length === 1 ? 's' : ''} here too, a few desks away. If this calls for going over or saying something to them, do it for real instead of talking to the air: end with the line "DO: visit ${named[0].name}" and, on a line of its own, "TELL ${named[0].name}: <what you say to them>". They hear it and answer you.)` : '';
+    const open = e.open && this.data.tasks.some((t) => t.id === e.open.taskId && t.state === 'doing') ? e.open : null; // answering their question carries on that task
     const invite = body.length < 160 && (INVITES.find(([re]) => re.test(body)) || [])[1];
-    this.enqueue(e, { from: 'you', prompt: `The founder ${found}:\n${body}`
+    this.enqueue(e, { from: 'you', ...(open ? { reportTo: open.reportTo, carry: open.taskId } : {}), prompt: `The founder ${found}:\n${body}`
       + (invite ? `\n\n(The founder is asking you to come along, in person, on the campus. You can: you have a body here. If you say yes, the last line of your reply must be exactly "DO: ${invite}", and then you really get up and go with them. Do not offer to stay behind and take notes.)` : meet) });
   }
 
@@ -898,13 +946,14 @@ export class Company extends EventEmitter {
     this.log(id, { kind: 'note', text: `${p.decision === 'deny' ? 'You said no to' : p.decision === 'always' ? 'You always allow' : 'You allowed'}: ${p.text}` });
     if (e.pending.every((x) => x.decision)) {
       const yes = e.pending.filter((x) => x.decision !== 'deny'), no = e.pending.filter((x) => x.decision === 'deny');
-      for (const x of yes) if (x.decision === 'always' && !e.allowed.includes(x.rule)) e.allowed.push(x.rule);
+      for (const x of yes) if (x.decision === 'always') for (const rule of [x.rule, ...(x.also || [])]) if (!e.allowed.includes(rule)) e.allowed.push(rule);
       e.pending = [];
       const lines = ['The founder answered your permission requests.'];
       if (yes.length) lines.push('Allowed: ' + yes.map((x) => x.text).join(' | '));
       if (no.length) lines.push('Refused: ' + no.map((x) => x.text).join(' | '));
       lines.push(no.length ? 'Carry on from where you stopped. For what was refused, find another way or say plainly what you could not do.' : 'Carry on from where you stopped.');
-      this.enqueue(e, { prompt: lines.join('\n'), from: 'system', allowed: yes.filter((x) => x.decision === 'once').map((x) => x.rule) });
+      // the answer carries on the very work that was stopped: the same card on the board, the same report to the secretary
+      this.enqueue(e, { prompt: lines.join('\n'), from: 'system', allowed: yes.filter((x) => x.decision === 'once').flatMap((x) => [x.rule, ...(x.also || [])]), ...(e.open || {}) });
     } else { this.save(); this.changed(); }
   }
 
@@ -912,7 +961,7 @@ export class Company extends EventEmitter {
     const rt = this.runtime(e.id);
     if (task.from === 'you' && !task.taskId) rt.queue.unshift(task); else rt.queue.push(task); // the founder's own words first
     this.pump();
-    if (!rt.running && rt.queue.length && e.status !== 'working') { // everyone who may work at once is busy: say so instead of looking idle
+    if (!rt.running && rt.queue.length && e.status !== 'working' && !e.held) { // everyone who may work at once is busy: say so instead of looking idle
       e.waitingFrom = e.status; e.status = 'working'; e.activity = 'Waiting for their turn: the others are still working';
       this.changed();
     }
@@ -936,6 +985,8 @@ export class Company extends EventEmitter {
       const rt = this.runtime(e.id);
       const direct = rt.queue.length && rt.queue[0].from === 'you' && !rt.queue[0].taskId;
       if (rt.running || !rt.queue.length || this.active >= (direct ? MAX_WITH_FOUNDER : MAX_RUNNING) || this.paused(e.engine)) continue;
+      if (!rt.queue[0].meeting && !this.folderOf(e)) { this.hold(e); continue; } // no copy of their own: the turn is kept, not run in the project
+      if (e.held) { Object.assign(e, { status: e.heldFrom || 'idle', activity: '', held: null }); this.log(e.id, { kind: 'note', text: `${e.name}'s copy of the project is back: carrying on.` }); }
       if (rt.queue[0].chain && this.data.employees.some((x) => { const t = this.runtime(x.id).task; return t && t.chain; })) continue; // in the room they speak one after the other
       this.run(e, rt.queue.shift());
     }
@@ -1104,12 +1155,13 @@ export class Company extends EventEmitter {
       if (task.handbook) this.writeHandbook(e, answer);
       if (e.role === 'secretary') this.handOut(e, words);
       const asked = e.role === 'secretary' || res.denials.length ? [] : this.askColleagues(e, answer, task);
-      const card = task.taskId && this.data.tasks.find((x) => x.id === task.taskId);
+      const card = (task.taskId || task.carry) && this.data.tasks.find((x) => x.id === (task.taskId || task.carry));
+      const unfinished = answer.match(/^\s*TASK:\s*NOT DONE\b[:\s]*(.*)$/mi); // they say themselves that it is not finished
       if (!task.thenMerge) await this.commitFor(e, task);
       await this.refreshChanges(e);
       const strays = res.denials.length || task.thenMerge ? [] : await this.setAside(e, card && card.state === 'doing' ? card : null); // nobody keeps a change to a file that is in other hands
       if (res.denials.length) {
-        e.pending = res.denials.map((d) => this.request(d));
+        e.pending = res.denials.map((d) => this.request({ ...d, cwd: this.folderOf(e) }));
         Object.assign(e, { status: 'blocked', activity: 'Needs your OK' });
       } else if (asked.length) Object.assign(e, { status: 'idle', activity: `Waiting for ${asked.map((x) => x.name).join(' and ')}` });
       else if (task.answerTo || task.reviewOf || task.visitFrom) Object.assign(e, before.status === 'working' ? { status: 'idle', activity: '' } : before); // that was for a colleague, not for the founder
@@ -1127,7 +1179,10 @@ export class Company extends EventEmitter {
         if (dev) { this.tie(dev, e, ok ? 1 : -1, ok ? `${e.name} approved your work on "${short(t.title, 50)}"` : `${e.name} sent back your work on "${short(t.title, 50)}"`); this.tie(e, dev, ok ? 1 : 0, ok ? `${dev.name}'s work on "${short(t.title, 50)}" was good` : `${dev.name}'s work on "${short(t.title, 50)}" needed changes`); }
         if (t && t.review) t.review = { by: e.id, state: v && v[1].toUpperCase() === 'APPROVE' ? 'approve' : 'changes', text: short(v && v[2] ? v[2] : words.replace(/^\s*VERDICT:.*$/im, ''), 600) };
       }
-      if (card && card.state === 'doing' && !res.denials.length && !asked.length && !e.question) { card.result = short(words, 700); card.state = 'review'; await this.reviewBy(e, card); }
+      const stays = card && card.state === 'doing' && (res.denials.length || asked.length || e.question || unfinished);
+      e.open = stays ? { taskId: card.id, reportTo: task.reportTo || null } : null; // what is still open, so that the next word about it belongs to it
+      if (unfinished && !res.denials.length && !asked.length) Object.assign(e, { status: 'needs_you', activity: `Not finished: ${short(unfinished[1] || words.split('\n')[0], 60)}` });
+      if (card && card.state === 'doing' && !stays) { card.result = short(words, 700); card.state = 'review'; await this.reviewBy(e, card); }
       if (task.reportTo && !asked.length && this.get(task.reportTo)) {
         const sec = this.get(task.reportTo);
         this.log(sec.id, { kind: 'report', text: e.status === 'blocked' ? `${e.name} is waiting for your OK on a command.` : `${e.name} finished: ${short(answer, 400)}` });
@@ -1157,7 +1212,12 @@ export class Company extends EventEmitter {
       const plain = !/[\n;&|<>`$()]/.test(command);
       return { id, tool: 'Run command', text: short(command, 300), rule: plain ? `Bash(${command})` : 'Bash', wide: !plain };
     }
-    if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(d.tool)) return { id, tool: 'Change a file', text: short(i.file_path || i.notebook_path || 'a file', 200), rule: d.tool, wide: true };
+    if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(d.tool)) {
+      // a yes to one file is a yes to that file: not to the tool for the rest of the turn
+      const file = String(i.file_path || i.notebook_path || ''), dir = d.cwd || '';
+      const rel = file && dir && path.resolve(file).startsWith(path.resolve(dir) + path.sep) ? path.relative(dir, path.resolve(file)) : file && path.isAbsolute(file) ? '/' + file : file;
+      return { id, tool: 'Change a file', text: short(file || 'a file', 200), rule: rel ? `Edit(${rel})` : d.tool, also: rel ? [`Write(${rel})`] : [], wide: !rel };
+    }
     return { id, tool: 'Use a tool', text: short(`${d.tool} ${i.url || i.query || i.description || ''}`, 200), rule: d.tool, wide: true };
   }
 

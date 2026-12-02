@@ -294,7 +294,9 @@ window.Cubicle.connect().then(function (source) {
       cap(chk ? (chk.state === 'running' ? `running ${chk.label}…` : `${chk.label}: ${chk.state === 'pass' ? 'passed' : 'failed'}`) : 'before you merge'),
       chk && chk.tail && chk.state !== 'running' ? h('pre', { class: 'tail' }, chk.tail) : null,
       h('div', { class: 'actions' }, h('button', { class: 'btn soft', type: 'button', disabled: busy || (chk && chk.state === 'running'), onclick: () => source.check(e.id) }, chk ? 'Run it again' : `Run ${label} on this branch`),
-        checks.length > 1 ? checks.filter((c) => c !== label).map((c) => h('button', { class: 'link', type: 'button', onclick: () => source.setSettings({ check: c }) }, `use ${c}`)) : null)) : null;
+        checks.length > 1 ? checks.filter((c) => c !== label).map((c) => h('button', { class: 'link', type: 'button', onclick: () => source.setSettings({ check: c }) }, `use ${c}`)) : null),
+      source.demo ? null : h('small', null, `This runs code from ${e.name}'s branch on your computer, as you. Look at the changes first if you do not trust them.`)) : null;
+    const strict = checks.length > 0 && state().settings.strict !== false, passed = chk && chk.state === 'pass' && (!chk.commit || !mg || mg.state !== 'needs_tests');
     let mergeBox = null;
     if (e.branch && mg && mg.state === 'resolving') mergeBox = h('div', { class: 'merge' }, cap('sorting it out'), h('p', null, busy ? `${e.name} is settling these files. The branch is merged as soon as that is done.` : `${e.name} stopped before finishing.`), files(mg.files),
       busy ? null : h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => source.merge(e.id) }, 'Try the merge again')));
@@ -303,7 +305,9 @@ window.Cubicle.connect().then(function (source) {
       source.demo ? null : h('small', null, 'One request on their engine. The branch is merged when they are done.'));
     else if (e.branch && e.changes.length) mergeBox = h('div', { class: 'merge' },
       mg && mg.state === 'failed' ? h('p', { class: 'failed' }, mg.text) : null,
-      h('button', { class: 'btn big', type: 'button', disabled: busy, onclick: () => source.merge(e.id) }, chk && chk.state === 'fail' ? `Merge into ${into} anyway` : `Merge into ${into}`),
+      mg && mg.state === 'needs_tests' ? h('p', { class: 'failed' }, mg.text) : null,
+      h('button', { class: 'btn big', type: 'button', disabled: busy || (strict && !(chk && chk.state === 'pass')), onclick: () => source.merge(e.id) }, !strict && chk && chk.state === 'fail' ? `Merge into ${into} anyway` : `Merge into ${into}`),
+      strict && !(chk && chk.state === 'pass') ? h('small', null, `Only what passes ${label} is merged. `, h('button', { class: 'link', type: 'button', title: 'For this company, from now on', onclick: () => source.setSettings({ strict: false }) }, 'let me merge without it')) : null,
       h('small', null, busy ? `Wait for ${e.name} to finish first.` : `Brings the ${e.changes.length === 1 ? 'file' : e.changes.length + ' files'} above into your project. ${e.name} keeps the branch and carries on from there.`));
     return [h('div', { class: 'work' },
       h('dl', { class: 'facts' },

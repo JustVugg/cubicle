@@ -20,7 +20,7 @@ const nameIn = (o) => o.system.match(/You are (\w+)/)[1];
 async function company(script, staff) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-test-'));
   const seen = [];
-  const fake = async (o) => { await wait(5); seen.push({ who: nameIn(o), prompt: o.prompt, system: o.system }); const r = await script(nameIn(o), o.prompt, o); if (r instanceof Error) throw r; const out = { sessionId: 's1', text: '', denials: [], ...(typeof r === 'string' ? { text: r } : r) }; if (out.text) o.onEvent({ type: 'text', text: out.text }); return out; };
+  const fake = async (o) => { await wait(5); seen.push({ who: nameIn(o), prompt: o.prompt, system: o.system, allowed: o.allowed }); const r = await script(nameIn(o), o.prompt, o); if (r instanceof Error) throw r; const out = { sessionId: 's1', text: '', denials: [], ...(typeof r === 'string' ? { text: r } : r) }; if (out.text) o.onEvent({ type: 'text', text: out.text }); return out; };
   for (const id of Object.keys(ENGINES)) ENGINES[id].run = fake;
   const c = new Company(dir);
   c.detected = [{ id: 'claude', name: 'Claude Code', found: true }, { id: 'codex', name: 'Codex', found: true }];
@@ -474,4 +474,113 @@ test('one file, one person: work is planned by its files, waits its turn, and no
   assert.equal(card('Make the server log').state, 'review');
   assert.equal(has(linus, 'server.js'), 'Ada was here\nLinus was here\n');
   assert.equal(c.ownerOf('server.js').id, linus.id);
+});
+
+// ---- found by the company's own staff while working on Cubicle, and fixed here
+
+test('a developer whose copy of the project is missing waits; nothing is done in the project itself', async () => {
+  const { c, by, quiet, seen, said } = await company((who, prompt, o) => { fs.writeFileSync(path.join(o.cwd, 'made.txt'), who); return `${who} did it.`; });
+  const ada = by('Ada'), project = c.data.company.project, away = ada.worktree + '.away';
+  fs.renameSync(ada.worktree, away); // the folder is gone
+  c.send(ada.id, 'make the file');
+  await wait(80);
+  assert.equal(seen.length, 0); // no engine was started anywhere
+  assert.equal(fs.existsSync(path.join(project, 'made.txt')), false);
+  assert.deepEqual([ada.status, ada.activity], ['error', 'Their copy of the project is missing']);
+  assert.ok(said('Ada').some((l) => /own copy of the project is missing/.test(l)));
+  await c.check(ada.id); // the checks do not fall back on the project either
+  assert.equal(seen.length, 0);
+  fs.renameSync(away, ada.worktree); // back in place: the same turn goes on by itself
+  c.tick();
+  await quiet();
+  assert.equal(fs.readFileSync(path.join(ada.worktree, 'made.txt'), 'utf8'), 'Ada');
+  assert.equal(fs.existsSync(path.join(project, 'made.txt')), false);
+  assert.equal(ada.status, 'needs_you');
+});
+
+test('a task is finished when they say so, and goes on through a question, a permission and a restart', async () => {
+  let step = 0;
+  const answers = ['Half of it.\nTASK: NOT DONE: the tests are missing', { text: 'I need to write it', denials: [{ tool: 'Edit', input: { file_path: 'FOLDER/tests.js' } }] }, 'All done now.'];
+  const { c, dir, by, quiet, seen } = await company((who, prompt, o) => { const a = answers[Math.min(step++, 2)]; return typeof a === 'string' ? a : { ...a, denials: a.denials.map((d) => ({ ...d, input: { file_path: d.input.file_path.replace('FOLDER', o.cwd) } })) }; });
+  c.data.settings.review = false;
+  const ada = by('Ada'), id = c.addTask({ title: 'Cover the parser', owner: ada.id }), card = () => c.data.tasks.find((t) => t.id === id);
+  await quiet();
+  assert.equal(card().state, 'doing'); // said not done: the card does not go to review
+  assert.match(ada.activity, /^Not finished: the tests are missing/);
+  c.send(ada.id, 'then write them'); // the founder's answer belongs to that task
+  await quiet();
+  assert.equal(ada.status, 'blocked');
+  assert.deepEqual([ada.pending[0].rule, ada.pending[0].also, ada.pending[0].wide], ['Edit(tests.js)', ['Write(tests.js)'], false]); // a yes to one file, not to the tool
+  c.decide(ada.id, ada.pending[0].id, 'once');
+  await quiet();
+  assert.deepEqual(seen[seen.length - 1].allowed.filter((r) => /tests\.js/.test(r)), ['Edit(tests.js)', 'Write(tests.js)']);
+  assert.equal(card().state, 'review'); // the same card, finished
+  assert.equal(card().result, 'All done now.');
+
+  c.moveTask({ id, action: 'approve' }); // nobody else has work in hand now, so the next task starts without a plan
+  const second = c.addTask({ title: 'Speed up the parser', owner: by('Linus').id }); // and a restart in the middle of work
+  await until(() => c.runtime(by('Linus').id).running);
+  c.save();
+  const after = new Company(dir); // the server comes back up
+  after.detected = c.detected;
+  after.resumeWork();
+  await until(() => after.data.tasks.find((t) => t.id === second).state === 'review');
+  assert.match(seen.filter((s) => s.who === 'Linus').pop().prompt, /The company was restarted while you were working on this task:\nSpeed up the parser/);
+});
+
+test('a project that can be checked is only given what passed its tests', async () => {
+  const { c, by, quiet } = await company(() => 'ok');
+  const ada = by('Ada'), project = c.data.company.project;
+  fs.writeFileSync(path.join(project, 'Makefile'), 'test:\n\t@test -f good.txt\n');
+  await capture('git', ['-C', project, 'add', '-A']); await capture('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'tests']);
+  await capture('git', ['-C', ada.worktree, 'merge', '-q', 'main']);
+  c.checks = [{ label: 'make test', cmd: ['make', 'test'] }];
+  fs.writeFileSync(path.join(ada.worktree, 'feature.txt'), 'x\n');
+  await c.refreshChanges(ada);
+  await c.merge(ada.id);
+  assert.equal(ada.merge.state, 'needs_tests'); // never checked
+  await c.check(ada.id);
+  assert.equal(ada.check.state, 'fail');
+  await c.merge(ada.id);
+  assert.equal(ada.merge.state, 'needs_tests'); // checked and failed
+  assert.equal(fs.existsSync(path.join(project, 'feature.txt')), false);
+  fs.writeFileSync(path.join(ada.worktree, 'good.txt'), 'x\n');
+  await c.check(ada.id);
+  assert.equal(ada.check.state, 'pass');
+  fs.writeFileSync(path.join(ada.worktree, 'late.txt'), 'slipped in after the check\n');
+  await c.merge(ada.id);
+  assert.equal(ada.merge.state, 'needs_tests'); // what passed is not what would go in any more
+  await c.check(ada.id);
+  await c.merge(ada.id);
+  assert.equal(ada.merge.state, 'done');
+  assert.ok(fs.existsSync(path.join(project, 'late.txt')));
+  c.setSettings({ strict: false }); // the founder can still decide otherwise, for the whole company
+  fs.rmSync(path.join(ada.worktree, 'good.txt')); await c.refreshChanges(ada);
+  await c.merge(ada.id);
+  assert.equal(ada.merge.state, 'done');
+  await quiet();
+});
+
+test('a local model cannot stretch a permission, or follow a link out of its folder', async () => {
+  const asked = [
+    { name: 'run', arguments: { command: 'git status --short && touch escaped.txt' } }, // looks like a git status, is a shell
+    { name: 'run', arguments: { command: 'git status --short' } }, // the real thing
+    { name: 'read_file', arguments: { path: 'link/secret.txt' } }, // a link that points outside
+    { name: 'write_file', arguments: { path: 'allowed.txt', content: 'yes' } }, { name: 'write_file', arguments: { path: 'other.txt', content: 'no' } },
+  ];
+  const calls = [];
+  const server = http.createServer((req, res) => { let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => { calls.push(JSON.parse(body)); const n = calls.length - 1; res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: n ? 'done' : '', ...(n ? {} : { tool_calls: asked.map((a, i) => ({ id: 'c' + i, type: 'function', function: { name: a.name, arguments: JSON.stringify(a.arguments) } })) }) } }] })); }); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-local-')), cwd = path.join(home, 'work'), outside = path.join(home, 'outside');
+  fs.mkdirSync(cwd); fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'secret.txt'), 'the founder\'s own');
+  fs.symlinkSync(outside, path.join(cwd, 'link'));
+  await capture('git', ['-C', cwd, 'init', '-q']);
+  const out = await runLocal({ base: `http://127.0.0.1:${server.address().port}`, home, cwd, model: 'm', prompt: 'go', system: 'You are Ada', permission: 'ask', allowed: ['Bash(git status:*)', 'Write(allowed.txt)'], onEvent() {} });
+  server.closeAllConnections(); server.close();
+  const said = (i) => calls[1] ? calls[1].messages.find((m) => m.tool_call_id === 'c' + i).content : null;
+  assert.equal(fs.existsSync(path.join(cwd, 'escaped.txt')), false);
+  assert.deepEqual(out.denials, [{ tool: 'Bash', input: { command: 'git status --short && touch escaped.txt' } }, { tool: 'Write', input: { file_path: 'other.txt' } }]);
+  assert.equal(fs.readFileSync(path.join(cwd, 'allowed.txt'), 'utf8'), 'yes'); // a yes to one file is a yes to that file
+  assert.equal(fs.existsSync(path.join(cwd, 'other.txt')), false);
 });

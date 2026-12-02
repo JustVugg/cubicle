@@ -32,7 +32,7 @@
 Needs Node 20 or newer and git. Nothing to install.
 
 ```
-git clone <this repository>
+git clone https://github.com/JustVugg/cubicle.git
 cd cubicle
 node bin/cubicle.js
 ```
@@ -167,11 +167,15 @@ The server end to end, with scripted engines: no subscription is touched.
 ## Safety
 
 - The staff start without your connectors: your mail, calendar and drive are not theirs to read.
-
 - The server listens on `127.0.0.1` only, and refuses requests that do not come from its own page.
 - Engines run as you, on your machine. "Full access" means exactly that: give it only to people whose work you would run yourself.
 - Nobody pushes. Everyone is told to stay on their branch, and a merge happens only when you press the button.
 - A merge that would conflict is undone before anything changes in your project.
+- When the project has tests, only what passed them is merged: the very commit that was tested, not an earlier one. You can switch this off per company.
+- Running the tests runs code from someone's branch on your computer, as you. Look at the changes first if you do not trust them.
+- A developer only ever works in their own copy of the project. If that copy goes missing, their work waits; it is never done in the project itself.
+- A yes to one file allows that file, not every file for the rest of the turn. A local model allowed to run a kind of command (say `git status`) runs exactly that command, with no shell around it.
+- Cubicle's own git commands run no hooks, so nothing planted in a branch runs when Cubicle commits or merges it.
 
 ## Layout
 

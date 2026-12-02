@@ -39,7 +39,15 @@ const TOOLS = [
   ['run', 'Run a shell command in the project folder and get what it prints.', { command: { type: 'string' } }, ['command']],
 ].map(([name, description, properties, required]) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } }));
 
-const mayRun = (command, allowed) => allowed.some((rule) => rule === 'Bash' || rule === `Bash(${command})` || (rule.endsWith(':*)') && command.startsWith(rule.slice(5, -3))));
+/** A command with nothing in it that a shell would act on: plain words only. */
+const plain = (command) => !/[;&|<>`$(){}\n\\!*?~#'"]/.test(command);
+/**
+ * May this command run without asking? An exact rule, or the whole tool, says yes.
+ * A rule for a kind of command ("git add:*") only covers a plain command of that kind:
+ * "git add . && anything" does not start a git add, it starts a shell.
+ */
+const mayRun = (command, allowed) => allowed.some((rule) => rule === 'Bash' || rule === `Bash(${command})`
+  || (rule.endsWith(':*)') && plain(command) && (command === rule.slice(5, -3) || command.startsWith(rule.slice(5, -3) + ' '))));
 
 /** One turn of a local model, with tools. Same contract as the other engines. */
 export async function runLocal(o) {
@@ -52,7 +60,16 @@ export async function runLocal(o) {
   if (messages[0] && messages[0].role === 'system') messages[0].content = system; else messages.unshift({ role: 'system', content: system });
   messages.push({ role: 'user', content: o.prompt });
   const out = { sessionId: sid, text: '', denials: [] };
-  const inside = (p) => { const full = path.resolve(o.cwd, String(p || '.')); return full === o.cwd || full.startsWith(o.cwd + path.sep) ? full : null; };
+  const root = fs.realpathSync(o.cwd);
+  /** A path inside the folder, also after following any link on the way: a link that points outside does not lead outside. */
+  const inside = (p) => {
+    const full = path.resolve(o.cwd, String(p || '.'));
+    if (full !== o.cwd && !full.startsWith(o.cwd + path.sep)) return null;
+    let at = full;
+    while (!fs.existsSync(at)) at = path.dirname(at); // the deepest part that exists decides where it really is
+    const real = fs.realpathSync(at);
+    return real === root || real.startsWith(root + path.sep) ? full : null;
+  };
 
   async function use(name, a) {
     if (name === 'list_dir') {
@@ -71,7 +88,7 @@ export async function runLocal(o) {
     }
     if (name === 'write_file') {
       const at = inside(a.path); if (!at) return 'That is outside your folder.';
-      if (o.permission === 'ask' && !o.allowed.includes('Write')) { out.denials.push({ tool: 'Write', input: { file_path: String(a.path) } }); return 'Refused: the founder has to allow this first. Stop here and say what you wanted to write.'; }
+      if (o.permission === 'ask' && !o.allowed.includes('Write') && !o.allowed.includes(`Write(${a.path})`)) { out.denials.push({ tool: 'Write', input: { file_path: String(a.path) } }); return 'Refused: the founder has to allow this first. Stop here and say what you wanted to write.'; }
       fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, String(a.content ?? ''));
       o.onEvent({ type: 'tool', text: `wrote ${a.path}` });
       return 'Written.';
@@ -80,7 +97,9 @@ export async function runLocal(o) {
       const command = String(a.command || '').trim();
       if (o.permission !== 'full' && !mayRun(command, o.allowed)) { out.denials.push({ tool: 'Bash', input: { command } }); return 'Refused: the founder has to allow this command first. Stop here and say what you wanted to run.'; }
       o.onEvent({ type: 'tool', text: short(command, 200) });
-      const r = await capture('bash', ['-lc', command], { cwd: o.cwd, timeout: 120000 });
+      // what a rule for a kind of command let through runs as that command and nothing more: no shell in between
+      const direct = o.permission !== 'full' && plain(command) && !o.allowed.includes('Bash') && !o.allowed.includes(`Bash(${command})`);
+      const r = direct ? await capture(command.split(/\s+/)[0], command.split(/\s+/).slice(1), { cwd: o.cwd, timeout: 120000 }) : await capture('bash', ['-lc', command], { cwd: o.cwd, timeout: 120000 });
       return (`${r.out}\n${r.err}`.trim() || (r.ok ? '(no output)' : 'The command failed.')).slice(-6000);
     }
     return 'There is no such tool.';
