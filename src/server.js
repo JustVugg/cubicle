@@ -133,10 +133,11 @@ export async function start({ port = 4747, data = path.join(os.homedir(), '.cubi
       }
     }
 
-    if (where === '/' || where === '/web' || where === '/site') { res.writeHead(302, { Location: where === '/site' ? '/site/' : '/web/' }).end(); return; } // the pages name their files relative to their own folder
+    if (where === '/' || where === '/web') { res.writeHead(302, { Location: '/web/' }).end(); return; } // the pages name their files relative to their own folder
     let file = where.endsWith('/') ? where + 'index.html' : where;
     file = path.join(ROOT, file);
-    const allowed = ['web', 'site'].some((dir) => file.startsWith(path.join(ROOT, dir) + path.sep));
+    // only the app: the landing page is for people who do not have Cubicle yet, it lives on the web, not in here
+    const allowed = file.startsWith(path.join(ROOT, 'web') + path.sep);
     if (!allowed || !TYPES[path.extname(file)]) { res.writeHead(404).end('Not found'); return; }
     fs.readFile(file, (err, body) => {
       if (err) { res.writeHead(404).end('Not found'); return; }

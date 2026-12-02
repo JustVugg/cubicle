@@ -272,6 +272,7 @@ test('the server only talks to its own page', async () => {
   assert.equal((await ask('/')).to, '/web/');
   assert.equal((await ask('/web/style.css')).code, 200);
   assert.equal((await ask('/package.json')).code, 404);
+  assert.equal((await ask('/site/index.html')).code, 404); // the landing page is not part of the app
   assert.equal((await ask('/web/../src/server.js')).code, 404);
   assert.equal((await ask('/api/state', { headers: { Host: 'evil.example' } })).code, 403);
   assert.equal((await ask('/api/hire', { method: 'POST', body: '{}', headers: { 'Content-Type': 'text/plain' } })).code, 403);
