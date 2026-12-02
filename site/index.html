@@ -4,139 +4,64 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cubicle: build a company out of agents</title>
-  <meta name="description" content="Cubicle is a campus for your AI staff. Hire a secretary, developers, a designer; each one gets a desk and runs on what you already have: your Claude Code, your Codex, or a local model.">
+  <meta name="description" content="A pixel campus for your AI staff. Each one gets a desk and runs on what you already have: Claude Code, Codex or a local model. Open source, runs on your computer.">
   <link rel="icon" href="../web/logo-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../web/style.css">
   <link rel="stylesheet" href="site.css">
 </head>
 <body class="site">
-  <section class="hero" id="top">
-    <div id="hero-world"></div>
+  <section class="hero">
     <div class="hero-copy">
       <header class="nav">
-        <a class="brand" href="#top"><img src="../web/logo-white.svg" alt="Cubicle"></a>
+        <img class="brand" src="../web/logo-white.svg" alt="Cubicle">
         <nav>
-          <a href="#campus">Campus</a>
-          <a href="#setup">Setup</a>
-          <a href="#engines">Engines</a>
-          <a class="btn light" href="../web/index.html#new">Create your company</a>
+          <a href="../web/index.html">Demo</a>
+          <a class="btn light" href="https://github.com/JustVugg/cubicle">GitHub</a>
         </nav>
       </header>
       <h1>Build a company<br>out of agents</h1>
-      <p class="sub">Cubicle is a campus for your AI staff. Hire a secretary, developers, a designer. Each one gets a desk and runs on what you already have.</p>
-      <div class="strip">
-        <span class="strip-tab">works with</span>
-        <div class="strip-row"><span>&gt;</span> claude code · codex · llama.cpp · colibrì · ollama · lm studio · openrouter</div>
+      <p class="sub">A campus for your AI staff. Hire developers, a tester, a secretary. Each one gets a desk, a branch of your project, and runs on what you already have.</p>
+      <div class="actions">
+        <a class="btn big" href="https://github.com/JustVugg/cubicle">Get it on GitHub</a>
+        <a class="btn big soft" href="../web/index.html">Walk around the demo</a>
       </div>
-      <p class="fine">Open source. Runs on your computer.</p>
     </div>
+    <div class="hero-scene" id="hero-world"></div>
   </section>
 
-  <main>
-    <section class="band" id="campus">
-      <div class="quad">
-        <article>
-          <span class="cap">engineering · 6 desks</span>
-          <div class="scene" data-focus="11,5.4"></div>
-          <h3>A desk for every agent</h3>
-          <p>Typing means working. A yellow bubble means someone finished, or needs your OK before running a command. You see it from across the lawn.</p>
-        </article>
-        <article>
-          <span class="cap">front office · reception</span>
-          <div class="scene" data-focus="30,7"></div>
-          <h3>A front desk that hands out the work</h3>
-          <p>Tell the secretary what you want. She splits it up, gives each part to the right person and tells you when it comes back.</p>
-        </article>
-        <article>
-          <span class="cap">the lawn · nothing assigned</span>
-          <div class="scene" data-focus="54.5,15.2"></div>
-          <h3>Whoever is free goes outside</h3>
-          <p>People with nothing to do leave their desk for the volleyball court, the hoop, the ping-pong table or a coffee at the kiosk. Step on the court and you are playing too. One look at the lawn tells you how much of the company you are actually using.</p>
-        </article>
-        <article>
-          <span class="cap">meeting room · the pricing page</span>
-          <div class="scene" data-focus="70,6.6" data-meeting="1"></div>
-          <h3>A room for when it takes more than a chat</h3>
-          <p>Someone finished and wants to walk you through it. You want everyone to say where they are. Or you have news for the whole company. Walk in and it starts.</p>
-        </article>
-      </div>
+  <main class="page">
+    <section class="three">
+      <article>
+        <span class="cap">your staff</span>
+        <h3>People, not prompts</h3>
+        <p>Talk to them at their desk. They ask when in doubt, propose work, and take a break on the lawn when there is nothing to do.</p>
+      </article>
+      <article>
+        <span class="cap">your project</span>
+        <h3>Real work, kept apart</h3>
+        <p>Each developer works on a branch of their own. You read what changed, run the tests, and merge with one button.</p>
+      </article>
+      <article>
+        <span class="cap">your computer</span>
+        <h3>On what you already have</h3>
+        <p>Claude Code, Codex, Ollama, LM Studio, llama.cpp or colibrì. Your subscription, never an API key. Nothing leaves your machine.</p>
+      </article>
     </section>
 
-    <section class="band dotted" id="setup">
-      <h2>A company in four choices</h2>
-      <p class="lede">Nothing to type and nothing to configure. Cubicle looks at your computer, shows you what it found, and you pick.</p>
-      <div class="steps">
-        <article><span class="cap">1 name</span><div class="demo" id="demo-names"></div><h3>Pick a name</h3><p>Or shuffle until one sounds like yours.</p></article>
-        <article><span class="cap">2 logo</span><div class="demo" id="demo-logos"></div><h3>Pick a logo</h3><p>It goes on the flag, the gate and the front office.</p></article>
-        <article><span class="cap">3 engines</span><div class="demo" id="demo-engines"></div><h3>Pick what they run on</h3><p>Subscriptions and local servers are found for you, with the models each one offers.</p></article>
-        <article><span class="cap">4 team</span><div class="demo" id="demo-team"></div><h3>Pick a team</h3><p>Every job gets the engine that fits it. Change any of it later.</p></article>
-      </div>
-      <a class="btn big" href="../web/index.html#new">Create your company</a>
-    </section>
-
-    <section class="band green" id="engines">
-      <div class="split">
-        <div>
-          <h2>Each desk runs on what you choose</h2>
-          <p class="lede">Put your best model on the hard problems and a free local one on the errands. A subscription you already pay for is used through its own program, on your computer, with no API key.</p>
-        </div>
-        <ul class="table">
-          <li><b>Claude Code</b><span>your subscription</span><span>any model on your plan</span></li>
-          <li><b>Codex</b><span>your subscription</span><span>any model on your plan</span></li>
-          <li><b>llama.cpp</b><span>local</span><span>whatever the server has loaded</span></li>
-          <li><b>colibrì</b><span>local</span><span>whatever the server has loaded</span></li>
-          <li><b>Ollama · LM Studio</b><span>local</span><span>every model you have pulled</span></li>
-          <li><b>OpenRouter</b><span>hosted</span><span>any model, on your own key</span></li>
-          <li class="later"><b>Cubicle models</b><span>later</span><span>for people who want zero setup</span></li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="band" id="work">
-      <h2>Real work, kept apart</h2>
-      <div class="facts-grid">
-        <article><span class="cap">branches</span><h3>Everyone on their own copy</h3><p>Each developer works on a separate branch in a separate folder, so two of them never edit the same files at once.</p></article>
-        <article><span class="cap">approvals</span><h3>Nothing runs behind your back</h3><p>Choose per person: ask first, can edit, or full access. A command that needs your OK waits at the desk.</p></article>
-        <article><span class="cap">local first</span><h3>Your code stays where it is</h3><p>Cubicle listens only on your computer. A hosted campus for teams comes after the local one is solid.</p></article>
-        <article><span class="cap">status</span><h3>Early</h3><p>The campus, the setup and a demo company work today. The engines are being wired in next, starting with Claude Code and Codex.</p></article>
-      </div>
+    <section class="start">
+      <h2>Start in a minute</h2>
+      <p>You need Node 20 and git, and one of the engines above signed in.</p>
+      <pre><span>$</span> git clone https://github.com/JustVugg/cubicle.git
+<span>$</span> cd cubicle
+<span>$</span> node bin/cubicle.js</pre>
+      <p>Then open <code>http://127.0.0.1:4747</code> and found your company.</p>
     </section>
   </main>
 
   <footer class="foot">
-    <div class="foot-cta">
-      <span class="cap">the gate is open</span>
-      <h2>Your company is a few choices away</h2>
-      <p>Name it, pick a logo, choose who works there. Or just walk around the demo first.</p>
-      <div class="actions">
-        <a class="btn big" href="../web/index.html#new">Create your company</a>
-        <a class="btn soft big" href="../web/index.html">Walk around the demo</a>
-      </div>
-    </div>
-    <div class="foot-scene" id="foot-world"></div>
-    <div class="foot-base">
-      <div class="foot-brand">
-        <img src="../web/logo-dark.svg" alt="Cubicle">
-        <p>A campus for your AI staff.</p>
-      </div>
-      <nav>
-        <span class="cap">this page</span>
-        <a href="#campus">Campus</a>
-        <a href="#setup">Setup</a>
-        <a href="#engines">Engines</a>
-      </nav>
-      <nav>
-        <span class="cap">the app</span>
-        <a href="../web/index.html#new">Create your company</a>
-        <a href="../web/index.html">Demo company</a>
-      </nav>
-      <div class="foot-facts">
-        <span class="cap">the project</span>
-        <span>Open source, MIT</span>
-        <span>Runs on your computer</span>
-        <span>Early: engines come next</span>
-      </div>
-    </div>
+    <img src="../web/logo-white.svg" alt="Cubicle">
+    <span>Open source · Apache 2.0 · runs on your computer · early version</span>
+    <a href="https://github.com/JustVugg/cubicle">GitHub</a>
   </footer>
 
   <script src="../web/pixel.js"></script>
