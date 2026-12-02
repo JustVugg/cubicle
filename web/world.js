@@ -756,6 +756,17 @@
         if (named && npc.spot >= 0 && spotIs(npc.spot) !== named) { this.spotTaken.delete(npc.spot); npc.spot = -1; npc.state = 'roam'; } // told to be somewhere else
         const leaveSpot = () => { this.spotTaken.delete(npc.spot); npc.spot = -1; };
         const home = () => { npc.path = findPath({ x: npc.tx, y: npc.ty }, seat, seat) || []; npc.state = 'toDesk'; npc.riding = false; leaveSpot(); };
+        if (doing === 'visit' && npc.doing.toSeat !== null && SEATS[npc.doing.toSeat]) { // over at a colleague's desk
+          leaveSpot();
+          if (npc.state !== 'errand' || npc.visiting !== npc.doing.toSeat) {
+            const d = deskSpot(npc.doing.toSeat), side = [[1, 0], [-1, 0], [2, 0], [-2, 0], [0, 1]].map(([dx, dy]) => ({ x: d.x + dx, y: d.y + dy })).find((q) => isFree(q.x, q.y)) || d;
+            npc.state = 'errand'; npc.riding = false; npc.visiting = npc.doing.toSeat; npc.path = findPath({ x: npc.tx, y: npc.ty }, side, seat) || [];
+          }
+          npc.walking = stepWalker(npc, dt, 6.5);
+          if (!npc.walking) npc.face = 'up';
+          continue;
+        }
+        npc.visiting = null;
         if (doing === 'ride' || doing === 'walk') {
           leaveSpot();
           const p = this.player, ride = doing === 'ride';

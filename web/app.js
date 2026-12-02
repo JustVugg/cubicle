@@ -821,7 +821,7 @@ window.Cubicle.connect().then(function (source) {
   // ---------------------------------------------------------------- wiring
 
   function syncWorld() {
-    view.setStaff(state().employees.map((e) => ({ seat: e.seat, id: e.id, name: e.name, look: e.look, status: e.status, sport: e.soul ? e.soul.sport : null, doing: e.doing || null })));
+    view.setStaff(state().employees.map((e) => ({ seat: e.seat, id: e.id, name: e.name, look: e.look, status: e.status, sport: e.soul ? e.soul.sport : null, doing: e.doing ? { ...e.doing, toSeat: e.doing.to && source.get(e.doing.to) ? source.get(e.doing.to).seat : null } : null })));
     const count = {}; for (const t of state().tasks || []) count[t.state] = (count[t.state] || 0) + 1;
     view.boardCount = count;
     const m = state().meeting;

@@ -335,3 +335,24 @@ test('what they remember and how they get on outlast any one conversation', asyn
   c.forget(ada.id, 0);
   assert.equal(ada.memory.length, 0);
 });
+
+test('told about a colleague, they walk over and talk; the colleague answers', async () => {
+  const { c, by, quiet, seen, said } = await company((who, prompt) => {
+    if (/walked over to your desk/.test(prompt) && who === 'Linus') return 'Piacere, Ada. Benvenuta.';
+    if (who === 'Ada') return 'Vado a salutarlo.\nDO: visit Linus\nTELL Linus: Ciao Linus, piacere, sono Ada.';
+    return `${who} here.`;
+  });
+  const ada = by('Ada'), linus = by('Linus');
+  c.send(ada.id, 'è arrivato Linus, conoscilo');
+  await quiet();
+  assert.match(seen.find((s) => s.who === 'Ada').prompt, /The founder mentions Linus[^)]*DO: visit Linus/);
+  assert.deepEqual({ what: ada.doing.what, to: ada.doing.to }, { what: 'visit', to: linus.id });
+  assert.match(c.state().employees.find((e) => e.id === ada.id).where, /^at Linus's desk, since/);
+  assert.match(seen.find((s) => s.who === 'Linus').prompt, /Ada \(Developer\) has walked over to your desk and says to you:\nCiao Linus, piacere, sono Ada\./);
+  assert.ok(said('Ada').includes('agent:Vado a salutarlo.'));
+  assert.ok(said('Ada').includes('report:Linus said: Piacere, Ada. Benvenuta.'));
+  assert.ok(ada.ties[linus.id].score >= 1 && linus.ties[ada.id].score >= 1);
+  assert.equal(linus.status, 'idle'); // two colleagues talking is not something the founder has to read
+  c.tick(Date.now() + 2 * 60000); // and after a moment she is back at her own desk
+  assert.equal(ada.doing, null);
+});
