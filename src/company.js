@@ -387,13 +387,16 @@ export class Company extends EventEmitter {
     const dir = this.folderOf(e), modules = path.join(co.project, 'node_modules');
     if (!dir) return this.hold(e);
     if (e.worktree) { const problem = await this.saveBranch(e); if (problem) { e.check = { state: 'fail', label: how.label, tail: problem.text, t: Date.now() }; this.save(); return this.changed(); } } // what is tested is a commit, so that it can be named
+    const tested = e.worktree ? (await git(dir, 'rev-parse', 'HEAD')).out : null;
     // a fresh copy of the project has no installed packages: borrow the project's, when git ignores them anyway
     if (dir !== co.project && fs.existsSync(modules) && !fs.existsSync(path.join(dir, 'node_modules')) && (await git(dir, 'check-ignore', '-q', 'node_modules')).ok) { try { fs.symlinkSync(modules, path.join(dir, 'node_modules'), 'dir'); } catch { /* it will say what is missing */ } }
     e.check = { state: 'running', label: how.label, t: Date.now() };
     this.changed();
     const r = await capture(how.cmd[0], how.cmd.slice(1), { cwd: dir, timeout: 300000 });
     if (!this.get(id)) return;
-    const commit = e.worktree ? (await git(dir, 'rev-parse', 'HEAD')).out : null;
+    // if anything moved while the tests ran, the result belongs to no commit, and nothing can be merged on it
+    const still = !e.worktree || ((await git(dir, 'rev-parse', 'HEAD')).out === tested && !(await git(dir, 'status', '--porcelain')).out);
+    const commit = still ? tested : null;
     e.check = { state: r.ok ? 'pass' : 'fail', label: how.label, commit, tail: `${r.out}\n${r.err}`.trim().slice(-2500), t: Date.now() };
     this.log(id, { kind: 'note', text: `${how.label} on ${e.branch || 'the project'}: ${r.ok ? 'passed' : 'failed'}.` });
     this.save(); this.changed();
