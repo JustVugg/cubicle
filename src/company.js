@@ -816,6 +816,14 @@ export class Company extends EventEmitter {
       });
     } catch (err) { failure = err.message || String(err); }
     rt.running = null; rt.task = null; this.active--;
+    this.settling = (this.settling || 0) + 1; // the turn is over, what follows from it is not yet
+    try { await this.after(e, task, res, failure, { said, before, mark, retell, dayMark }); } finally { this.settling--; }
+    this.save(); this.changed(); this.pump();
+  }
+
+  /** What a finished turn leads to: who is told, what moves on the board, what is kept. */
+  async after(e, task, res, failure, { said, before, mark, retell, dayMark }) {
+    const rt = this.runtime(e.id);
     if (res) { e.told = mark; if (retell) e.toldDay = dayMark; }
     if (failure !== 'stopped') { // one more request on that subscription (or that local model)
       const day = (this.data.usage[today()] ||= {});
@@ -823,7 +831,7 @@ export class Company extends EventEmitter {
       for (const d of Object.keys(this.data.usage).sort().slice(0, -14)) delete this.data.usage[d];
     }
 
-    if (!this.get(e.id)) return this.pump(); // let go while working
+    if (!this.get(e.id)) return; // let go while working
     if (res && res.sessionId) e.sessionId = res.sessionId;
     const answer = res ? (res.text || said[said.length - 1] || '') : '';
     if (failure === 'stopped' && task.meeting) {
@@ -899,7 +907,6 @@ export class Company extends EventEmitter {
       await this.refreshChanges(e);
       if (task.thenMerge && !res.denials.length) { this.save(); await this.merge(e.id); }
     }
-    this.save(); this.changed(); this.pump();
   }
 
   /** Some engines cannot commit from inside their sandbox: put their finished work on their branch for them. */

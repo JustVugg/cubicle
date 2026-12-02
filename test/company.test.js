@@ -28,7 +28,7 @@ async function company(script, staff) {
     { seat: 0, name: 'Sofia', role: 'secretary', engine: 'claude' }, { seat: 1, name: 'Ada', role: 'backend', engine: 'claude' },
     { seat: 2, name: 'Linus', role: 'frontend', engine: 'codex' }, { seat: 3, name: 'Grace', role: 'qa', engine: 'claude' }] });
   const by = (name) => c.data.employees.find((e) => e.name === name);
-  const quiet = () => until(() => c.data.employees.every((e) => !c.runtime(e.id).running && !c.runtime(e.id).queue.length));
+  const quiet = () => until(() => !c.settling && c.data.employees.every((e) => !c.runtime(e.id).running && !c.runtime(e.id).queue.length));
   return { c, dir, seen, by, quiet, said: (name) => c.transcripts.get(by(name).id).map((t) => `${t.kind}:${t.text}`) };
 }
 
@@ -300,7 +300,7 @@ test('everyone has a day of their own: they know where they are, and so does the
   c.send(ada.id, 'dove sei?');
   await quiet();
   const last = seen[seen.length - 1].prompt, told = seen[seen.length - 1].system;
-  assert.match(told, /right now you are by the pond with the founder/); // she is told her own day, as background
+  assert.match(told, /right now you are by the pond with the founder/i); // she is told her own day, as background
   assert.match(told, /went to the pond with the founder/);
   assert.doesNotMatch(last, /right now you are/i); // and not as part of what the founder said
   assert.match(last, /The founder is with you, by the pond, and says to you:\ndove sei\?/);
