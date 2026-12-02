@@ -27,6 +27,10 @@
   <b>Node 20+</b> · <b>no dependencies</b> · <b>runs on 127.0.0.1 only</b> · <b>your subscription, never an API key</b> · <b>Apache 2.0</b>
 </p>
 
+> **Early version.** It works from start to finish, but it is young: expect rough edges, and expect them to be fixed as they are found.
+> Tried so far: Claude Code, Codex and Ollama, on Linux (WSL). Not tried yet: Windows without WSL, macOS, LM Studio, llama.cpp, colibrì.
+> Issues and ideas are welcome.
+
 ## Run it
 
 Needs Node 20 or newer and git. Nothing to install.
