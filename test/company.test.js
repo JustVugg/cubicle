@@ -426,3 +426,29 @@ test('when everyone allowed to work at once is busy, the founder still gets thro
   assert.equal(by('Sofia').status, 'needs_you');
   assert.equal(c.data.tasks.find((t) => t.title === 'One more job').state, 'review');
 });
+
+test('people know what the others are on, and a task that looks like a colleague\'s is not started blind', async () => {
+  const { c, by, quiet, seen } = await company((who, prompt) => (/Before you touch anything/.test(prompt) ? 'I will check with Ada first.\nASK Ada: what have you done on the worktree check?' : `${who} done.`));
+  c.data.settings.review = false;
+  const ada = by('Ada'), linus = by('Linus');
+  c.addTask({ title: 'Bloccare il turno quando manca la copia di lavoro assegnata all\'agente', owner: ada.id });
+  await quiet();
+  fs.writeFileSync(path.join(ada.worktree, 'server.js'), 'ada\n'); await c.refreshChanges(ada);
+  const second = c.addTask({ title: 'Bloccare i turni degli sviluppatori quando manca la loro copia di lavoro Git', owner: linus.id });
+  await quiet();
+  const t = c.data.tasks.find((x) => x.id === second);
+  assert.equal(t.like, c.data.tasks[0].id); // the board sees they are the same thing
+  const told = seen.find((s) => s.who === 'Linus' && /From the company board|company board/.test(s.prompt));
+  assert.match(told.prompt, /Ada already has a task that looks like this one/);
+  assert.match(told.system + told.prompt, /What your colleagues are working on right now:\n- Ada: "Bloccare il turno[^\n]*Files changed on their branch: server\.js/); // Linus is on an engine that is told in the turn itself
+  assert.ok(seen.some((s) => s.who === 'Ada' && /your colleague, asks you:\nwhat have you done on the worktree check\?/.test(s.prompt))); // and Linus went to ask
+  c.addTask({ title: 'Write the release notes', owner: linus.id }); // something else entirely raises no alarm
+  await quiet();
+  assert.equal(c.data.tasks[c.data.tasks.length - 1].like, null);
+  fs.writeFileSync(path.join(linus.worktree, 'server.js'), 'linus\n'); await c.refreshChanges(linus); // both change the same file
+  assert.deepEqual(linus.overlaps.map((o) => [o.name, o.files]), [['Ada', ['server.js']]]);
+  assert.deepEqual(ada.overlaps.map((o) => o.name), ['Linus']);
+  c.send(linus.id, 'how is it going?');
+  await quiet();
+  assert.match(seen[seen.length - 1].system + seen[seen.length - 1].prompt, /You and a colleague have both changed the same files[^\n]*Ada \(server\.js\)/);
+});

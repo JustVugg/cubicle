@@ -325,6 +325,9 @@ window.Cubicle.connect().then(function (source) {
             ui.diff.cut ? h('p', { class: 'muted' }, 'This file changed more than fits here.') : null) : null];
         }).flat())
         : h('p', { class: 'muted' }, mg && mg.state === 'done' ? `Everything ${e.name} made is in ${into}.` : 'Nothing changed yet.'),
+      e.overlaps && e.overlaps.length ? h('div', { class: 'merge warn' }, cap('the same files, two people'),
+        e.overlaps.map((o) => h('p', null, h('b', null, o.name), ` is also changing ${o.files.join(', ')}.`)),
+        h('small', null, 'Their changes will have to fit together. They have been told to talk to each other.')) : null,
       checkBox, mergeBox)];
   }
 
@@ -565,6 +568,7 @@ window.Cubicle.connect().then(function (source) {
       return h('div', { class: 'pin is-' + t.state },
         h('b', null, inline(t.title)),
         t.by && t.by !== 'you' && t.state !== 'done' ? cap(t.state === 'idea' ? 'their own idea' : `from ${t.by}`) : null,
+        (() => { const twin = t.like && t.state !== 'done' && all.find((x) => x.id === t.like && x.state !== 'done'); const who = twin && source.get(twin.owner); return twin ? h('p', { class: 'twin' }, `Looks like ${who ? who.name + "'s" : 'another'} task: ${twin.title}`) : null; })(),
         t.result && t.state !== 'done' ? md(t.result) : null,
         rev ? h('p', { class: 'verdict ' + rev.state }, h('b', null, by ? by.name : 'The tester'), rev.state === 'pending' ? ' is looking at it' : rev.state === 'approve' ? ` approves. ${rev.text}` : ` wants changes: ${rev.text}`) : null,
         t.state === 'review' ? h('input', { id: 'note-' + t.id, class: 'task-note', placeholder: 'what to change, if you send it back', value: (document.getElementById('note-' + t.id) || {}).value || '' }) : null,

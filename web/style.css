@@ -162,6 +162,7 @@ button.lane-who:hover .portrait { outline: 3px solid var(--accent); }
 .pin.is-review { background: var(--accent); }
 .pin.is-done { background: none; padding: 2px 0; }
 .pin.is-done > b { font-weight: 400; color: var(--muted); text-decoration: line-through; }
+.pin .twin { padding: 6px 8px; font-size: 12.5px; background: var(--accent); }
 .pin .verdict { padding: 6px 8px; background: rgba(255, 255, 255, 0.55); }
 .pin .actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .pin .chipbtn { color: var(--ink); background: rgba(255, 255, 255, 0.6); }

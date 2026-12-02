@@ -51,6 +51,11 @@ const CAMPUS = ['ride', 'walk', 'coffee', 'pond', 'bench', 'volleyball', 'ping-p
 // Where someone can be, as they would say it of themselves.
 const PLACES = { desk: 'at your desk', ride: 'out on a company bike', walk: 'out for a walk on the campus', coffee: 'at the coffee kiosk', pond: 'by the pond', bench: 'on a bench on the lawn',
   volleyball: 'at the volleyball court', 'ping-pong': 'at the ping-pong table', basketball: 'at the basketball court' };
+/** The words that carry a task's meaning, cut short so that "merge", "merging" and "merged" count as one. Italian and English. */
+const STOP = new Set(['that', 'this', 'with', 'from', 'when', 'then', 'into', 'only', 'after', 'before', 'their', 'your', 'have', 'does', 'make', 'della', 'delle', 'degli', 'dello', 'quando', 'solo', 'dopo', 'prima', 'come', 'anche', 'loro', 'sono', 'essere', 'fare', 'alla', 'allo', 'agli', 'nella', 'nelle', 'sulla', 'questo', 'questa', 'quello', 'quella', 'perche', 'cosa', 'ogni']);
+const gist = (words) => new Set(String(words).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !STOP.has(w)).map((w) => w.slice(0, 4))); // four letters: turno and turni, merge and merging
+/** How much two pieces of work are about the same thing, 0 to 1. */
+const alike = (a, b) => { const x = gist(a), y = gist(b); if (x.size < 2 || y.size < 2) return 0; let both = 0; for (const w of x) if (y.has(w)) both++; return both / Math.min(x.size, y.size); };
 const clock = (t) => new Date(t).toTimeString().slice(0, 5);
 const between = (lo, hi) => lo + Math.random() * (hi - lo);
 
@@ -297,6 +302,35 @@ export class Company extends EventEmitter {
       changes.push({ path: file, add: count, del: 0 });
     }
     e.changes = changes.slice(0, 80);
+    this.findOverlaps();
+  }
+
+  /** Files that more than one person has changed on their own branch: they will have to fit together. */
+  findOverlaps() {
+    const staff = this.data.employees.filter((x) => x.branch);
+    for (const a of staff) {
+      const mine = new Set((a.changes || []).map((c) => c.path)), found = [];
+      for (const b of staff) {
+        if (b.id === a.id) continue;
+        const files = (b.changes || []).map((c) => c.path).filter((f) => mine.has(f));
+        if (files.length) found.push({ id: b.id, name: b.name, files: files.slice(0, 6) });
+      }
+      a.overlaps = found;
+    }
+  }
+
+  /** What the others are on right now: so nobody starts what a colleague is already doing. */
+  teamwork(e) {
+    const rows = [];
+    for (const x of this.data.employees) {
+      if (x.id === e.id) continue;
+      const jobs = this.data.tasks.filter((t) => t.owner === x.id && (t.state === 'doing' || t.state === 'review')).map((t) => `"${short(t.title, 90)}"${t.state === 'review' ? ' (finished, not merged yet)' : ''}`);
+      const files = (x.changes || []).map((c) => c.path).slice(0, 8);
+      if (jobs.length || files.length) rows.push(`- ${x.name}: ${jobs.length ? jobs.join('; ') : 'no task from the board'}${files.length ? `. Files changed on their branch: ${files.join(', ')}` : ''}`);
+    }
+    const clash = (e.overlaps || []).map((o) => `${o.name} (${o.files.join(', ')})`);
+    return (rows.length ? `What your colleagues are working on right now:\n${rows.join('\n')}` : '')
+      + (clash.length ? `\nYou and a colleague have both changed the same files on your own branches: ${clash.join('; ')}. Those changes will have to fit together: talk to them now, not at the end.` : '');
   }
 
   /** What changed inside one file on someone's branch, as text the page can colour. */
@@ -421,7 +455,7 @@ export class Company extends EventEmitter {
   bearings(e) {
     const day = (e.day || []).slice(-8).map((d) => `- ${clock(d.t)} ${d.text}`);
     const h = new Date().getHours() + new Date().getMinutes() / 60, part = h < 5.5 ? 'the middle of the night' : h < 7.5 ? 'dawn' : h < 12 ? 'morning' : h < 17.5 ? 'afternoon' : h < 20.5 ? 'evening' : 'night';
-    return `Background, the way anyone knows where they are sitting: it is ${clock(Date.now())}, ${part}${h < 7.5 || h >= 20.5 ? ', dark outside, the lamps and the office lights are on' : ''}. Right now you are ${this.whereabouts(e)}.${day.length ? ` Earlier today:\n${day.join('\n')}` : ''}\nThis is only for when the conversation is about it (where are you, what did you do, how was the day). Otherwise leave it out completely: never open a reply with where you are, and never list your day unprompted.`;
+    return `Background, the way anyone knows where they are sitting: it is ${clock(Date.now())}, ${part}${h < 7.5 || h >= 20.5 ? ', dark outside, the lamps and the office lights are on' : ''}. Right now you are ${this.whereabouts(e)}.${day.length ? ` Earlier today:\n${day.join('\n')}` : ''}\nThis is only for when the conversation is about it (where are you, what did you do, how was the day). Otherwise leave it out completely: never open a reply with where you are, and never list your day unprompted.${e.role === 'secretary' ? '' : '\n\n' + this.teamwork(e)}`.trim();
   }
 
   /** Time passes. People with nothing to do take a break now and then, alone or with a colleague, and come back. */
@@ -460,6 +494,8 @@ export class Company extends EventEmitter {
   addTask({ title, detail, owner }) {
     const t = { id: 't' + crypto.randomBytes(4).toString('hex'), title: text(title, 140).trim(), detail: text(detail, 2000).trim(), state: 'todo', owner: null, by: 'you', t: Date.now(), result: '', review: null };
     if (!t.title || !this.data.company) return null;
+    const twin = this.twin(t.title + ' ' + t.detail);
+    t.like = twin ? twin.id : null; // the founder is shown it; nothing is refused
     this.data.tasks.push(t);
     const e = owner && this.get(owner);
     if (e) this.startTask(t, e);
@@ -470,16 +506,30 @@ export class Company extends EventEmitter {
   /** Put something on the board that is already somebody's, and start it. */
   giveTask(e, title, prompt, by, extra) {
     const t = { id: 't' + crypto.randomBytes(4).toString('hex'), title: short(title, 140), detail: '', state: 'doing', owner: e.id, by, t: Date.now(), result: '', review: null };
+    prompt += this.overlapNote(e, t);
     this.data.tasks.push(t);
     if (this.data.tasks.length > 200) this.data.tasks = this.data.tasks.filter((x) => x.state !== 'done').concat(this.data.tasks.filter((x) => x.state === 'done').slice(-40));
     this.enqueue(e, { prompt, from: by, taskId: t.id, ...extra });
     return t;
   }
 
+  /** A card already open that is about the same thing as these words, if any. */
+  twin(words, except) {
+    return this.data.tasks.find((x) => x !== except && x.state !== 'done' && alike(words, x.title + ' ' + (x.detail || '')) >= 0.3) || null; // a low bar: it only makes two people talk, it refuses nothing
+  }
+
+  /** What to tell someone who is handed work that looks like a colleague's. */
+  overlapNote(e, t) {
+    const other = this.twin(t.title + ' ' + (t.detail || ''), t), who = other && this.get(other.owner);
+    t.like = other ? other.id : null;
+    if (!who || who.id === e.id) return '';
+    return `\n\nBefore you touch anything: ${who.name} already has a task that looks like this one, "${other.title}" (${other.state === 'doing' ? 'in progress' : other.state === 'review' ? 'finished, waiting for the founder' : 'not started'}). Two people must not do the same work. Go and talk to ${who.name} first (ASK ${who.name}: ...), find out what they have done, and agree who does what. If it turns out to be the same job, do not do it again: say so to the founder and stop.`;
+  }
+
   startTask(t, e) {
     Object.assign(t, { state: 'doing', owner: e.id, review: null });
     this.log(e.id, { kind: 'assigned', from: 'the board', text: t.title });
-    this.enqueue(e, { from: 'board', taskId: t.id, prompt: `A task for you, from the company board:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\nDo it. When it is done, say in two or three lines what you did and how the founder can check it.` });
+    this.enqueue(e, { from: 'board', taskId: t.id, prompt: `A task for you, from the company board:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\nDo it. When it is done, say in two or three lines what you did and how the founder can check it.${this.overlapNote(e, t)}` });
   }
 
   /** The founder moves a card: 'take' (give it to someone), 'approve', 'back' (with a word on why) or 'drop'. */
@@ -790,6 +840,7 @@ export class Company extends EventEmitter {
       'You live here. Everyone at the company has a room of their own on the campus, above the offices: this is home, nobody goes anywhere in the evening and nobody has anywhere else to go back to. You still have a past, a family somewhere, things you care about. Small details about your life are yours to make up the first time someone asks, as long as they fit who you are and you keep to them afterwards. Answer personal questions the way a person would: briefly, to the point of what was asked.',
       'Your memory outlasts this conversation only through what you choose to keep. When the founder tells you something about themselves, or you say something new about your own life, end your reply with a line of this form (work facts go in the handbook with NOTE, not here):', 'REMEMBER: <one fact, in one line>',
       'Your colleagues are people too and you have opinions about them, which change with what happens. When your opinion of one has really changed, you may record it with a last line: FEEL <name>: <what you think of them now, in a few words>',
+      'You are one of several people working on the same project at the same time. You are told, as background, what each colleague is working on and which files they have changed. Read it before you start anything. Never start work a colleague is already doing, and never rewrite on your own a part they are changing: go and talk to them first (ASK <name>: ... to ask, TELL <name>: ... to tell), agree who does what, and build on what they did. If a task you are given turns out to be a duplicate of theirs, do not do it: tell the founder.',
       'Have initiative. If something is unclear, or you would have to guess what the founder wants, do not guess: ask them, with a last line of this form, and stop there:', 'QUESTION: <one clear question>',
       'And when you see something worth doing that nobody asked for (a bug, a risk, the obvious next step), propose it with a line of this form; it goes on the board for the founder to accept:', 'PROPOSE: <the task, in one line>');
     lines.push('When you learn something everyone here should know from now on (a decision the founder made, how something is built, run or tested), end your reply with a line of this form and it goes into the handbook:', 'NOTE: <the fact, in one line>');
@@ -799,6 +850,7 @@ export class Company extends EventEmitter {
     if (e.role === 'secretary') {
       lines.push('You do not write code or change files. When the founder asks for work to be done, split it up and hand each part to the right colleague by ending your reply with one line per assignment, exactly in this form:',
         'ASSIGN <name>: <what they should do, in one line, with everything they need to start>',
+        'Give each piece of work to one person only, and never hand out two tasks that are about the same thing or that need the same files: if they must touch the same part, give it to one person, or say in the task who goes first and that the other has to talk to them.',
         'Only assign to the colleagues listed above. Before those lines, say in a sentence or two what you handed to whom. If the founder only asks a question, just answer it.');
     } else if (e.worktree) {
       lines.push(ENGINES[e.engine].commits
@@ -818,7 +870,7 @@ export class Company extends EventEmitter {
     if (task.build) { task.prompt = task.build(); if (!task.prompt) return this.pump(); } // written now, so it includes what was said meanwhile
     rt.running = ctl; rt.task = task; this.active++;
     const system = this.standing(e), mark = crypto.createHash('sha1').update(system).digest('hex').slice(0, 12);
-    const background = this.bearings(e), dayMark = `${e.doing ? e.doing.what + (e.doing.since || '') : 'desk'}:${(e.day || []).length}`;
+    const background = this.bearings(e), dayMark = `${e.doing ? e.doing.what + (e.doing.since || '') : 'desk'}:${(e.day || []).length}:${crypto.createHash('sha1').update(this.teamwork(e)).digest('hex').slice(0, 8)}`;
     const retell = !ENGINES[e.engine].standing && !task.meeting && e.toldDay !== dayMark; // an engine that keeps no standing instructions hears it again only when it changed
     if (e.waitingFrom) { e.status = e.waitingFrom; e.activity = ''; e.waitingFrom = null; } // their turn has come
     const before = { status: e.status, activity: e.activity };
@@ -909,6 +961,8 @@ export class Company extends EventEmitter {
         this.log(e.id, { kind: 'tool', text: { ride: 'went to get a bike', walk: 'got up to walk with you', coffee: 'went to the coffee kiosk', pond: 'went to the pond', bench: 'went to sit on a bench', desk: 'went back to the desk' }[what] || `went to the ${what} court` });
       }
       for (const m of [...answer.matchAll(/^\s*PROPOSE:\s*(.+)$/gm)].slice(0, 2)) { // an idea of their own, for the founder to accept
+        const there = this.twin(m[1]);
+        if (there) { this.log(e.id, { kind: 'note', text: `Not added to the board: "${short(m[1], 90)}" is already there as "${short(there.title, 90)}"${this.get(there.owner) ? `, with ${this.get(there.owner).name}` : ''}.` }); continue; }
         this.data.tasks.push({ id: 't' + crypto.randomBytes(4).toString('hex'), title: text(m[1], 140).trim(), detail: '', state: 'idea', owner: e.id, by: e.name, t: Date.now(), result: '', review: null });
         this.log(e.id, { kind: 'tool', text: `proposed: ${text(m[1], 140).trim()}` });
       }
@@ -951,7 +1005,9 @@ export class Company extends EventEmitter {
     if (!e.worktree || ENGINES[e.engine].commits || e.permission === 'ask') return;
     if (!(await git(e.worktree, 'status', '--porcelain')).out) return;
     await git(e.worktree, 'add', '-A');
-    const made = await git(e.worktree, ...(await signer(e.worktree)), 'commit', '-q', '-m', short(task.prompt.split('\n').filter(Boolean).pop(), 68));
+    const card = task.taskId && this.data.tasks.find((t) => t.id === task.taskId);
+    const said = this.transcripts.get(e.id).filter((x) => x.kind === 'you').slice(-1)[0];
+    const made = await git(e.worktree, ...(await signer(e.worktree)), 'commit', '-q', '-m', short(card ? card.title : said ? said.text.split('\n')[0] : `Work by ${e.name}`, 68));
     if (made.ok) this.log(e.id, { kind: 'tool', text: `committed on ${e.branch}` });
   }
 
