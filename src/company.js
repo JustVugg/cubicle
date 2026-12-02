@@ -10,7 +10,8 @@ import { capture, short } from './proc.js';
 import { githubClone, githubIdOf } from './github.js';
 
 const SEATS = 12;
-const MAX_RUNNING = 3; // engines working at once: kind to the subscription's limits
+const MAX_RUNNING = 3; // engines working at once on their own business: kind to the subscription's limits
+const MAX_WITH_FOUNDER = 6; // the founder is never kept waiting behind that: what they say directly goes ahead
 const git = (cwd, ...args) => capture('git', ['-C', cwd, ...args]);
 const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, max);
@@ -703,7 +704,7 @@ export class Company extends EventEmitter {
     const waiting = rt.queue.length && !rt.running;
     rt.queue = [];
     if (rt.running) rt.running.abort();
-    else if (waiting && e) this.log(id, { kind: 'note', text: 'Stopped before it started.' });
+    else if (waiting && e) { this.log(id, { kind: 'note', text: 'Stopped before it started.' }); Object.assign(e, { status: e.waitingFrom && e.waitingFrom !== 'working' ? e.waitingFrom : 'idle', activity: '' }); this.changed(); }
   }
 
   /** The founder answers a permission request: 'once', 'always' or 'deny'. */
@@ -726,8 +727,13 @@ export class Company extends EventEmitter {
   }
 
   enqueue(e, task) {
-    this.runtime(e.id).queue.push(task);
+    const rt = this.runtime(e.id);
+    if (task.from === 'you' && !task.taskId) rt.queue.unshift(task); else rt.queue.push(task); // the founder's own words first
     this.pump();
+    if (!rt.running && rt.queue.length && e.status !== 'working') { // everyone who may work at once is busy: say so instead of looking idle
+      e.waitingFrom = e.status; e.status = 'working'; e.activity = 'Waiting for their turn: the others are still working';
+      this.changed();
+    }
   }
 
   paused(engine) { const n = this.notices[engine]; return !!n && n.until > Date.now(); }
@@ -746,7 +752,8 @@ export class Company extends EventEmitter {
     }
     for (const e of this.data.employees) {
       const rt = this.runtime(e.id);
-      if (rt.running || !rt.queue.length || this.active >= MAX_RUNNING || this.paused(e.engine)) continue;
+      const direct = rt.queue.length && rt.queue[0].from === 'you' && !rt.queue[0].taskId;
+      if (rt.running || !rt.queue.length || this.active >= (direct ? MAX_WITH_FOUNDER : MAX_RUNNING) || this.paused(e.engine)) continue;
       if (rt.queue[0].chain && this.data.employees.some((x) => { const t = this.runtime(x.id).task; return t && t.chain; })) continue; // in the room they speak one after the other
       this.run(e, rt.queue.shift());
     }
@@ -813,6 +820,7 @@ export class Company extends EventEmitter {
     const system = this.standing(e), mark = crypto.createHash('sha1').update(system).digest('hex').slice(0, 12);
     const background = this.bearings(e), dayMark = `${e.doing ? e.doing.what + (e.doing.since || '') : 'desk'}:${(e.day || []).length}`;
     const retell = !ENGINES[e.engine].standing && !task.meeting && e.toldDay !== dayMark; // an engine that keeps no standing instructions hears it again only when it changed
+    if (e.waitingFrom) { e.status = e.waitingFrom; e.activity = ''; e.waitingFrom = null; } // their turn has come
     const before = { status: e.status, activity: e.activity };
     e.status = 'working'; e.activity = task.meeting ? 'In the meeting room' : 'Thinking';
     if (!task.meeting) e.check = null; // whatever was checked is about to change

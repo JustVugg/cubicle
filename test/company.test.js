@@ -405,3 +405,24 @@ exit 1
     assert.equal(again.current.data.company.name, 'Alpha Co');
   } finally { process.env.PATH = oldPath; }
 });
+
+test('when everyone allowed to work at once is busy, the founder still gets through, and whoever waits says so', async () => {
+  const gates = [];
+  const { c, by, quiet } = await company((who, prompt) => new Promise((res) => gates.push(() => res(`${who} done`))));
+  c.data.settings.review = false;
+  for (const n of ['Ada', 'Linus', 'Grace']) c.addTask({ title: `Job for ${n}`, owner: by(n).id }); // three at once: that is the limit for work
+  await until(() => gates.length === 3);
+  const extra = c.hire ? await c.hire({ seat: 5, name: 'Tomas', role: 'fullstack', engine: 'claude' }) : null;
+  c.addTask({ title: 'One more job', owner: extra }); // a fourth job has to wait, and shows it
+  await wait(30);
+  assert.equal(c.get(extra).activity, 'Waiting for their turn: the others are still working');
+  assert.equal(gates.length, 3);
+  c.send(by('Sofia').id, 'are you there?'); // the founder's own words do not wait behind the work
+  await until(() => gates.length === 4);
+  assert.equal(by('Sofia').activity, 'Thinking');
+  for (let i = 0; i < 6 && (gates.length || c.settling || c.data.employees.some((e) => c.runtime(e.id).running)); i++) { while (gates.length) gates.shift()(); await wait(40); }
+  while (gates.length) gates.shift()();
+  await quiet();
+  assert.equal(by('Sofia').status, 'needs_you');
+  assert.equal(c.data.tasks.find((t) => t.title === 'One more job').state, 'review');
+});
