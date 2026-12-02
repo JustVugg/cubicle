@@ -356,3 +356,52 @@ test('told about a colleague, they walk over and talk; the colleague answers', a
   c.tick(Date.now() + 2 * 60000); // and after a moment she is back at her own desk
   assert.equal(ada.doing, null);
 });
+
+test('GitHub projects become companies, one company per project', async () => {
+  const { Hub } = await import('../src/hub.js');
+  const { githubStatus, githubRepos, githubIdOf } = await import('../src/github.js');
+  // a stand-in for the gh program: it knows two projects and "downloads" them as fresh git folders
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-gh-'));
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/bash
+if [ "$1 $2" = "api user" ]; then echo octo; exit 0; fi
+if [ "$1 $2" = "repo list" ]; then echo '[{"nameWithOwner":"octo/alpha","name":"alpha","description":"First","isPrivate":true,"isFork":false,"isArchived":false,"updatedAt":"2026-11-30T10:00:00Z","url":"https://github.com/octo/alpha"},{"nameWithOwner":"octo/beta","name":"beta","description":null,"isPrivate":false,"isFork":false,"isArchived":false,"updatedAt":"2026-12-01T10:00:00Z","url":"https://github.com/octo/beta"},{"nameWithOwner":"octo/old","name":"old","description":null,"isPrivate":false,"isFork":false,"isArchived":true,"updatedAt":"2020-01-01T10:00:00Z","url":"https://github.com/octo/old"}]'; exit 0; fi
+if [ "$1 $2" = "repo clone" ]; then mkdir -p "$4" && cd "$4" && git init -q -b main && echo "# $3" > README.md && git add -A && git -c user.name=t -c user.email=t@t commit -q -m Start && git remote add origin "https://github.com/$3.git"; exit 0; fi
+exit 1
+`, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + oldPath;
+  try {
+    assert.deepEqual(await githubStatus(), { ready: true, user: 'octo' });
+    assert.deepEqual((await githubRepos(true)).map((r) => r.id), ['octo/beta', 'octo/alpha']); // newest first, archived left out
+    assert.equal(githubIdOf('git@github.com:octo/alpha.git'), 'octo/alpha');
+    assert.equal(githubIdOf('https://gitlab.com/octo/alpha.git'), null);
+
+    for (const id of Object.keys(ENGINES)) ENGINES[id].run = async () => ({ sessionId: 's', text: 'ok', denials: [] });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cubicle-hub-'));
+    const hub = new Hub(dir);
+    hub.setDetected([{ id: 'claude', name: 'Claude Code', found: true }]);
+    assert.deepEqual(hub.list(), []);
+    await hub.current.create({ name: 'Alpha Co', logo: {}, engines: {}, project: { github: 'octo/alpha' }, staff: [{ seat: 1, name: 'Ada', role: 'backend' }] });
+    const alpha = hub.current;
+    assert.equal(alpha.data.company.github, 'octo/alpha');
+    assert.ok(fs.existsSync(path.join(alpha.data.company.project, 'README.md'))); // downloaded
+    assert.equal(alpha.data.employees[0].branch, 'cubicle/ada'); // and worked on in branches, like any project
+
+    const second = hub.fresh(); // another company
+    assert.notEqual(second, 'main');
+    await assert.rejects(() => hub.current.create({ name: 'Copy', logo: {}, engines: {}, project: { github: 'octo/alpha' } }), /Alpha Co is already the company of that project/);
+    await assert.rejects(() => hub.current.create({ name: 'Copy', logo: {}, engines: {}, project: alpha.data.company.project }), /already the company/); // the same folder, picked by hand
+    await hub.current.create({ name: 'Beta Co', logo: {}, engines: {}, project: { github: 'octo/beta' }, staff: [] });
+    assert.deepEqual(hub.list().map((c) => `${c.name}:${c.github}:${c.open}`), ['Alpha Co:octo/alpha:false', 'Beta Co:octo/beta:true']);
+
+    hub.show('main');
+    assert.equal(hub.current.data.company.name, 'Alpha Co');
+    hub.fresh(); hub.back(); // started another one, thought better of it: nothing is left behind
+    assert.equal(hub.list().length, 2);
+    assert.equal(hub.companies.size, 2);
+
+    const again = new Hub(dir); // and all of it is still there after a restart
+    assert.deepEqual(again.list().map((c) => c.name), ['Alpha Co', 'Beta Co']);
+    assert.equal(again.current.data.company.name, 'Alpha Co');
+  } finally { process.env.PATH = oldPath; }
+});

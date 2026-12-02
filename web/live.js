@@ -32,6 +32,7 @@
       this.employees = s.employees || [];
       this.meeting = s.meeting || null;
       this.decks = s.decks || [];
+      this.companies = s.companies || []; this.companyId = s.companyId || null;
       Object.assign(this, { tasks: s.tasks || [], settings: s.settings || {}, checks: s.checks || [], handbook: s.handbook || '', usage: s.usage || { today: {} }, notices: s.notices || [] });
       const co = s.company || { name: 'Your company', logo: { emblem: 0, tile: 0 }, project: null };
       const logo = co.logo || { emblem: 0, tile: 0 };
@@ -54,7 +55,7 @@
 
     on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
     emit(what) { for (const fn of this.listeners) fn(what || { type: 'state' }); }
-    getState() { return { company: this.company, employees: this.employees, engines: this.engines, detected: this.detected, decks: this.decks, tasks: this.tasks, settings: this.settings, checks: this.checks, handbook: this.handbook, usage: this.usage, notices: this.notices, meeting: this.meeting, demo: false, offline: this.offline }; }
+    getState() { return { company: this.company, employees: this.employees, engines: this.engines, detected: this.detected, decks: this.decks, companies: this.companies, companyId: this.companyId, tasks: this.tasks, settings: this.settings, checks: this.checks, handbook: this.handbook, usage: this.usage, notices: this.notices, meeting: this.meeting, demo: false, offline: this.offline }; }
     get(id) { return this.employees.find((e) => e.id === id); }
     transcript(id) { return this.transcripts[id] || []; }
 
@@ -107,9 +108,8 @@
         counters[role.weight] = (counters[role.weight] || 0) + 1;
         staff.push(this.staffBody(seat, { name: people[i].name, look: people[i].look, role: roleId, permission: roleId === 'secretary' ? 'ask' : 'edits', ...C.autoEngine(role, engines, counters[role.weight] - 1) }));
       });
-      this.fresh = false;
       this.transcripts = {};
-      return post('/api/company', { name, logo: this.logoBody(logo), engines, project: project || null, staff });
+      return post('/api/company', { name, logo: this.logoBody(logo), engines, project: project || null, staff }).then((r) => { if (!r.error) this.fresh = false; return r; });
     }
 
     // the meeting room
@@ -122,6 +122,11 @@
     endMeeting() { post('/api/meeting/end'); }
 
     lookAgain() { return post('/api/detect'); }
+    // the founder's projects on GitHub, and the companies kept on this computer
+    github(fresh) { return fetch('/api/github' + (fresh ? '?fresh=1' : '')).then((r) => r.json()).catch(() => ({ ready: false, why: 'The local server did not answer.', repos: [] })); }
+    openCompany(id) { return post('/api/companies/open', { id }).then(() => location.reload()); }
+    newCompany() { return post('/api/companies/new').then(() => { location.hash = ''; location.reload(); }); }
+    backCompany() { return post('/api/companies/back').then(() => location.reload()); }
     repos() { return fetch('/api/repos').then((r) => r.json()).then((d) => d.repos || [], () => []); }
     folders(path) { return fetch('/api/folders' + (path ? '?path=' + encodeURIComponent(path) : '')).then((r) => r.json()); }
   }

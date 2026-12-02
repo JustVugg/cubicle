@@ -60,6 +60,8 @@ Cubicle looks at your computer, finds Claude Code and Codex, checks that each is
 |---|---|
 | ![Engines](docs/demo-engines.png) | ![Campus](docs/campus.png) |
 
+For "where the code is" you can pick one of your own projects on GitHub: Cubicle reads the list through the `gh` program you are already signed in to, downloads the one you choose, and your people work on it on this computer. Nothing is sent to GitHub. You can have several companies, one for each project and never two for the same one; the "Companies" button is where you walk from one into another.
+
 ### 2. Hire people and talk to them
 
 Every person has a job, a face, an engine and a model of their own. Write to them and the engine answers, for real: you see the commands they run and the files they touch.

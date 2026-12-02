@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ENGINES } from './engines.js';
 import { capture, short } from './proc.js';
+import { githubClone, githubIdOf } from './github.js';
 
 const SEATS = 12;
 const MAX_RUNNING = 3; // engines working at once: kind to the subscription's limits
@@ -173,9 +174,24 @@ export class Company extends EventEmitter {
   async found({ name, logo, engines, project, staff }) {
     for (const e of this.data.employees) this.stop(e.id);
     this.meeting = null;
-    const company = { name: text(name, 40) || 'My company', logo: this.cleanLogo(logo), project: null, note: '' };
-    if (project && fs.existsSync(project) && fs.statSync(project).isDirectory()) company.project = path.resolve(project);
-    else {
+    const company = { name: text(name, 40) || 'My company', logo: this.cleanLogo(logo), project: null, note: '', github: null };
+    const taken = (what) => { const c = this.hub && this.hub.holder(this, what); if (c) throw new Error(`${c.data.company.name} is already the company of that project. A project has one company.`); };
+    if (project && typeof project === 'object' && project.github) {
+      // a project of the founder's on GitHub: it is downloaded once, next to the companies, and worked on there
+      const id = String(project.github);
+      taken({ github: id });
+      const dest = path.join(this.root || this.dir, 'projects', id.replace('/', '--'));
+      if (!fs.existsSync(path.join(dest, '.git'))) {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const got = await githubClone(id, dest);
+        if (!got.ok) throw new Error(`Could not download ${id} from GitHub: ${short(got.err || got.out, 200)}`);
+      }
+      company.project = dest; company.github = id;
+    } else if (project && typeof project === 'string' && fs.existsSync(project) && fs.statSync(project).isDirectory()) {
+      company.project = path.resolve(project);
+      company.github = githubIdOf((await git(company.project, 'remote', 'get-url', 'origin')).out); // if it came from GitHub, remember from where
+      taken({ github: company.github, project: company.project });
+    } else {
       // no code yet: an empty project of its own, under version control from the first minute
       const dir = path.join(this.dir, 'projects', slug(company.name));
       fs.mkdirSync(dir, { recursive: true });

@@ -99,6 +99,27 @@ h1, h2 { font-weight: 600; letter-spacing: -0.025em; line-height: 1.1; }
 .md strong { font-weight: 700; }
 .chair .md, .row .md { font-size: 14.5px; line-height: 1.45; }
 .pin .md { font-size: 13px; line-height: 1.4; }
+.wizard-note { margin: 0; font-size: 13.5px; color: var(--lawn); }
+.wizard-note.bad { padding: 8px 10px; color: var(--ink); background: var(--accent); }
+.choices.hub .choice em { margin-left: 8px; font: 10px var(--mono); font-style: normal; padding: 1px 5px; color: var(--lawn); background: var(--tint); vertical-align: middle; }
+.choice.taken { opacity: 0.55; cursor: default; display: flex; flex-direction: column; gap: 4px; padding: 12px; background: var(--wash); }
+.firms { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
+.firm { display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left; color: var(--ink); background: var(--wash); border: 0; cursor: pointer; }
+.firm:hover:not(:disabled) { background: var(--tint); }
+.firm.on { background: var(--accent); cursor: default; }
+.firm span { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.firm b { font-size: 17px; }
+.firm .cap { color: var(--lawn); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.firm small { font-size: 12.5px; color: var(--muted); }
+.firm em { font: 11px var(--mono); font-style: normal; padding: 3px 7px; color: var(--white); background: var(--ink); white-space: nowrap; }
+.firm.new { background: none; outline: 2px dashed #cdbf9c; outline-offset: -2px; }
+.firm.new i { display: grid; place-items: center; width: 48px; height: 48px; font: 700 26px/1 var(--mono); font-style: normal; color: var(--lawn); }
+.repos { list-style: none; margin: 0; padding: 0; }
+.repos li { display: grid; grid-template-columns: 220px 60px 1fr auto; gap: 0 12px; align-items: baseline; padding: 8px 4px; border-top: 2px solid var(--tint); font-size: 14px; }
+.repos .tag { font: 10px var(--mono); color: var(--lawn); }
+.repos small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repos .has { font: 11px var(--mono); padding: 1px 6px; background: var(--accent); }
+.paper > .cap { color: var(--lawn); margin-top: 6px; }
 /* the board and the handbook */
 .pix { width: 18px; height: 18px; display: block; }
 .hud-btn.icon { padding: 0 9px; color: var(--mid); }

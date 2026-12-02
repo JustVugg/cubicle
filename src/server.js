@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Company } from './company.js';
+import { Hub } from './hub.js';
 import { detect } from './engines.js';
+import { githubStatus, githubRepos } from './github.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -51,16 +52,21 @@ function findRepos(start) {
 }
 
 export async function start({ port = 4747, data = path.join(os.homedir(), '.cubicle'), cwd = process.cwd() } = {}) {
-  const company = new Company(data);
-  company.detected = await detect();
+  const hub = new Hub(data);
+  hub.setDetected(await detect());
+  const company = new Proxy({}, { get: (_, key) => { const c = hub.current, v = c[key]; return typeof v === 'function' ? v.bind(c) : v; }, set: (_, key, value) => { hub.current[key] = value; return true; } }); // whichever company is open
   const streams = new Set();
-  setInterval(() => company.tick(), 20000).unref(); // the day goes on whether or not anyone is looking
+  setInterval(() => hub.tick(), 20000).unref(); // the day goes on in every company, whether or not anyone is looking
   const tell = (event) => { const line = `data: ${JSON.stringify(event)}\n\n`; for (const res of streams) res.write(line); };
-  company.on('state', () => tell({ type: 'state', state: company.state() }));
-  company.on('entry', (id, entry) => tell({ type: 'entry', id, entry }));
+  const whole = () => ({ ...company.state(), companyId: hub.open, companies: hub.list() });
+  hub.on('state', () => tell({ type: 'state', state: whole() }));
+  hub.on('entry', (id, entry) => tell({ type: 'entry', id, entry }));
 
   const POST = {
-    '/api/detect': async () => { company.detected = await detect(); company.changed(); },
+    '/api/detect': async () => { hub.setDetected(await detect()); company.changed(); },
+    '/api/companies/open': (b) => hub.show(b.id),
+    '/api/companies/new': () => hub.fresh(),
+    '/api/companies/back': () => hub.back(),
     '/api/company': (b) => company.create(b),
     '/api/company/update': (b) => company.updateCompany(b),
     '/api/hire': (b) => company.hire(b),
@@ -99,7 +105,12 @@ export async function start({ port = 4747, data = path.join(os.homedir(), '.cubi
 
     if (where.startsWith('/api/')) {
       try {
-        if (req.method === 'GET' && where === '/api/state') return json(res, 200, company.snapshot());
+        if (req.method === 'GET' && where === '/api/state') return json(res, 200, { ...company.snapshot(), companyId: hub.open, companies: hub.list() });
+        if (req.method === 'GET' && where === '/api/github') { // the founder's projects on GitHub, and which of them already has a company
+          const status = await githubStatus();
+          const repos = status.ready ? await githubRepos(url.searchParams.get('fresh') === '1') : [];
+          return json(res, 200, { ...status, repos: repos.map((r) => { const c = hub.holder(null, { github: r.id }); return { ...r, company: c ? { id: c.hubId, name: c.data.company.name } : null }; }) });
+        }
         if (req.method === 'GET' && where === '/api/folders') return json(res, 200, listFolders(url.searchParams.get('path')));
         if (req.method === 'GET' && where === '/api/staff/diff') return json(res, 200, await company.diff(url.searchParams.get('id'), url.searchParams.get('path')));
         if (req.method === 'GET' && where === '/api/repos') return json(res, 200, { repos: findRepos(cwd) });
@@ -135,5 +146,5 @@ export async function start({ port = 4747, data = path.join(os.homedir(), '.cubi
 
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   port = server.address().port; // port 0 means "any free one": this is the one it got
-  return { server, company, port, data };
+  return { server, company: hub.current, hub, port, data };
 }

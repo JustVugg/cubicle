@@ -527,6 +527,23 @@ window.Cubicle.connect().then(function (source) {
     const { employees, tasks, settings } = state();
     const head = (title, sub) => h('div', { class: 'stage-head' }, h('div', null, cap(title), sub ? h('p', { class: 'stage-sub' }, sub) : null), h('button', { class: 'btn soft', type: 'button', onclick: closeSheet }, 'Back to the campus'));
     const face = (id) => { const e = source.get(id); return e ? h('span', { class: 'who-chip', title: `Go to ${e.name}'s desk`, onclick: () => { closeSheet(); view.walkToSeat(e.seat, true); } }, C.portrait(e.look, 2), e.name) : null; };
+    if (sheet === 'companies') {
+      if (!fresh) return;
+      const list = state().companies || [];
+      const page = (hubInfo) => fill($sheet, h('div', { class: 'stage-in' }, head('your companies', 'One company for each project. They all go on with their day; this is where you choose which one to walk into.'),
+        h('div', { class: 'paper' },
+          h('div', { class: 'firms' }, list.map((c) => h('button', { class: 'firm' + (c.open ? ' on' : ''), type: 'button', disabled: c.open, onclick: () => source.openCompany(c.id) },
+            C.emblemCanvas(c.logo && !c.logo.image ? c.logo : { emblem: 0, tile: 0 }, 3),
+            h('span', null, h('b', null, c.name), cap(c.github ? `github · ${c.github}` : 'a folder on this computer'), h('small', null, `${c.people} ${c.people === 1 ? 'person' : 'people'}${c.working ? ` · ${c.working} working` : ''}${c.waiting ? ` · ${c.waiting} waiting for you` : ''}`)),
+            h('em', null, c.open ? 'you are here' : 'walk in'))),
+            h('button', { class: 'firm new', type: 'button', onclick: () => source.newCompany() }, h('i', null, '+'), h('span', null, h('b', null, 'Found another company'), cap('for another project')))),
+          cap(hubInfo ? (hubInfo.ready ? `your projects on GitHub · signed in as ${hubInfo.user}` : 'your projects on GitHub') : 'your projects on GitHub · looking…'),
+          hubInfo ? (hubInfo.ready ? h('ul', { class: 'repos' }, hubInfo.repos.map((r) => h('li', null, h('b', null, r.name), h('span', { class: 'tag' }, r.private ? 'private' : 'public'), h('small', null, r.about || ''),
+            r.company ? h('span', { class: 'has' }, `company: ${r.company.name}`) : h('span', { class: 'none' }, 'no company yet')))) : h('p', { class: 'muted' }, hubInfo.why)) : null)));
+      page(null);
+      source.github().then((g) => { if (sheet === 'companies') page(g); });
+      return;
+    }
     if (sheet === 'book') {
       if (!fresh) return; // you may be writing
       const box = h('textarea', { class: 'book-edit', spellcheck: false, placeholder: 'What is this project? What was decided? How are things done here?\n\nEveryone who works here is told this, every time.' });
@@ -770,9 +787,20 @@ window.Cubicle.connect().then(function (source) {
       title = 'Where is the code?';
       lead = 'Every developer gets a copy of this folder on a branch of their own, so nobody steps on anybody.';
       if (!w.repos) { w.repos = []; source.repos().then((list) => { w.repos = list; if (ui.wizard === w) renderWizard(); }); }
+      if (!w.hub) { w.hub = { loading: true, repos: [] }; source.github().then((g) => { w.hub = g; if (ui.wizard === w) renderWizard(); }); }
+      const onHub = w.project && w.project.github;
       const browse = (at) => source.folders(at).then((f) => { w.browse = f; if (ui.wizard === w) renderWizard(); });
-      const custom = w.project && !w.repos.some((r) => r.path === w.project);
-      body = [h('div', { class: 'choices' },
+      const custom = w.project && !onHub && !w.repos.some((r) => r.path === w.project);
+      body = [cap(w.hub.loading ? 'your projects on GitHub · looking…' : w.hub.ready ? `your projects on GitHub · signed in as ${w.hub.user}` : 'your projects on GitHub'),
+        w.hub.ready ? h('div', { class: 'choices hub' }, w.hub.repos.slice(0, w.moreHub ? 100 : 8).map((r) => r.company
+            ? h('div', { class: 'choice taken' }, h('b', null, r.name), h('small', null, `${r.company.name} is its company`))
+            : choice(onHub === r.id, () => { w.project = { github: r.id }; renderWizard(); }, h('b', null, r.name, h('em', null, r.private ? 'private' : 'public')), h('small', null, r.about || r.id))),
+          w.hub.repos.length > 8 && !w.moreHub ? h('button', { class: 'link', type: 'button', onclick: () => { w.moreHub = true; renderWizard(); } }, `all ${w.hub.repos.length}`) : null,
+          w.hub.repos.length ? null : h('p', { class: 'muted' }, 'No projects of yours on GitHub.'))
+          : w.hub.loading ? null : h('p', { class: 'muted' }, w.hub.why),
+        onHub ? h('p', { class: 'wizard-note' }, `${onHub} is downloaded once to this computer, next to your companies, and your people work on it there. Nothing is sent to GitHub.`) : null,
+        cap('on this computer'),
+        h('div', { class: 'choices' },
           choice(w.project === null, () => { w.project = null; renderWizard(); }, h('b', null, 'Start with an empty project'), h('small', null, 'A new folder under version control, made for this company.')),
           custom ? choice(true, () => {}, h('b', null, w.project.split(/[\\/]/).pop()), h('small', null, w.project)) : null,
           w.repos.map((r) => choice(w.project === r.path, () => { w.project = r.path; renderWizard(); }, h('b', null, r.name), h('small', null, r.path)))),
@@ -782,7 +810,7 @@ window.Cubicle.connect().then(function (source) {
               h('div', { class: 'browser-list' },
                 w.browse.parent ? h('button', { class: 'chipbtn', type: 'button', onclick: () => browse(w.browse.parent) }, '.. up') : null,
                 w.browse.folders.map((f) => h('button', { class: 'chipbtn' + (f.git ? ' on' : ''), type: 'button', title: f.git ? 'Under version control' : '', onclick: () => browse(f.path) }, f.name))))
-          : h('button', { type: 'button', class: 'link', onclick: () => browse(w.project || undefined) }, 'browse for another folder')];
+          : h('button', { type: 'button', class: 'link', onclick: () => browse(typeof w.project === 'string' ? w.project : undefined) }, 'browse for another folder')];
     } else {
       title = 'Who do you start with?';
       lead = 'Each job gets the engine that fits it: the best subscription model for heavy work, a local one for errands.';
@@ -804,17 +832,21 @@ window.Cubicle.connect().then(function (source) {
     $wizard.replaceChildren(h('div', { class: 'sheet' },
       h('div', { class: 'sheet-top' },
         h('ol', { class: 'crumbs' }, steps.map((s, i) => h('li', { class: i === w.step ? 'on' : i < w.step ? 'done' : '' }, h('button', { type: 'button', onclick: () => go(i) }, `${i + 1} ${s}`)))),
-        h('button', { class: 'close', type: 'button', title: 'Close', onclick: closeWizard }, '×')),
+        source.fresh && state().companies && state().companies.length ? h('button', { class: 'btn soft', type: 'button', onclick: () => source.backCompany() }, `Back to ${state().companies[0].name}`)
+          : h('button', { class: 'close', type: 'button', title: 'Close', onclick: closeWizard }, '×')),
       h('div', { class: 'sheet-preview' }, C.emblemCanvas(w.logo, 4), h('span', null, w.name)),
       h('h1', null, title), h('p', { class: 'muted lead' }, lead),
       h('div', { class: 'sheet-body' }, body),
       h('div', { class: 'actions spread' },
         w.step ? h('button', { class: 'btn soft big', type: 'button', onclick: () => go(w.step - 1) }, 'Back') : h('span'),
-        h('button', { class: 'btn big', type: 'button', disabled: kind === 'engines' && !anyEngine, onclick: () => {
+        w.busy ? h('p', { class: 'wizard-note' }, w.busy) : w.error ? h('p', { class: 'wizard-note bad' }, w.error) : null,
+        h('button', { class: 'btn big', type: 'button', disabled: !!w.busy || (kind === 'engines' && !anyEngine), onclick: () => {
           if (!last) return go(w.step + 1);
           if (w.edit) { source.updateCompany({ name: w.name, logo: w.logo }); return closeWizard(); }
-          source.createCompany({ name: w.name, logo: w.logo, engines: w.engines, project: w.project, team: TEAMS.find((t) => t.id === w.team).roles });
-          closeWizard(); closePanel();
+          const made = source.createCompany({ name: w.name, logo: w.logo, engines: w.engines, project: w.project, team: TEAMS.find((t) => t.id === w.team).roles });
+          if (!made || !made.then) { closeWizard(); return closePanel(); }
+          w.busy = w.project && w.project.github ? `Downloading ${w.project.github} from GitHub and setting up the desks…` : 'Setting up the desks…'; w.error = null; renderWizard();
+          made.then((r) => { w.busy = null; if (r && r.error) { w.error = r.error; if (ui.wizard === w) renderWizard(); } else { closeWizard(); closePanel(); } });
         } }, last ? (w.edit ? 'Save' : `Open ${w.name}`) : 'Next'))));
   }
 
@@ -848,6 +880,8 @@ window.Cubicle.connect().then(function (source) {
   $company.addEventListener('click', () => openWizard(0, true));
   $roomBtn.addEventListener('click', () => view.walkToRoom());
   $boardBtn.addEventListener('click', () => openSheet('board'));
+  const $firms = document.getElementById('companies-btn');
+  if (source.demo) $firms.remove(); else $firms.addEventListener('click', () => openSheet('companies'));
   document.getElementById('book-btn').addEventListener('click', () => openSheet('book'));
   $bellBtn.addEventListener('click', () => { alerts.on = !alerts.on; remember('alerts', alerts.on); if (alerts.on) { beep(); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch { /* no notices here */ } } renderBar(); });
   $voiceBtn.addEventListener('click', () => { voice.speak = !voice.speak; remember('speak', voice.speak); if (!voice.speak && window.speechSynthesis) speechSynthesis.cancel(); renderBar(); });
@@ -882,6 +916,7 @@ window.Cubicle.connect().then(function (source) {
   renderPanel();
   if (source.fresh) openWizard(0);
   if (params.has('board')) openSheet('board');
+  if (params.has('companies') && !source.demo) openSheet('companies');
   if (params.has('book')) openSheet('book');
   if (params.has('play')) { const p = params.get('play'); if (p.length > 1) setTimeout(() => openArena(p[0], p[1]), 0); else openArena(p); } // #play=b picks the players, #play=b2 goes straight to two against two
   if (params.has('new') && (source.demo || source.fresh)) openWizard(Number(params.get('new')) || 0);
