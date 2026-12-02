@@ -57,7 +57,7 @@ Cubicle looks at your computer, finds Claude Code and Codex, checks that each is
 
 | Engines found on your computer | The campus on day one |
 |---|---|
-| ![Engines](docs/live-engines.png) | ![Campus](docs/campus.png) |
+| ![Engines](docs/demo-engines.png) | ![Campus](docs/campus.png) |
 
 ### 2. Hire people and talk to them
 
@@ -65,7 +65,7 @@ Every person has a job, a face, an engine and a model of their own. Write to the
 
 | Talk | Their work, and the merge button |
 |---|---|
-| ![Talking to someone](docs/live-talk.png) | ![Changes on their branch](docs/live-merge.png) |
+| ![Talking to someone](docs/demo-talk.png) | ![Changes on their branch](docs/demo-work.png) |
 
 - **A branch each.** Every developer works in a copy of the project on a branch of their own (`cubicle/ada`), so nobody steps on anybody.
 - **Your OK first.** A command that needs permission stops and waits: allow once, always, or no.
@@ -88,7 +88,7 @@ Walk into the meeting room. Three things to do there:
 
 | Watch | Listen | Speak |
 |---|---|---|
-| ![Someone presents](docs/live-show.png) | ![Everyone reports](docs/meeting-listen.png) | ![You present](docs/meeting-speak.png) |
+| ![Someone presents](docs/demo-show.png) | ![Everyone reports](docs/meeting-listen.png) | ![You present](docs/meeting-speak.png) |
 | Someone shows you slides of what they did. What you tell them, they act on when the meeting ends. | Everyone comes in and says what they are on and what blocks them. | Write it, stand up, say it. They answer. |
 
 ## The engines
