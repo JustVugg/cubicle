@@ -23,7 +23,7 @@
 <p align="center"><img src="docs/campus.gif" alt="The campus: people who are free walk out and play" width="100%"></p>
 
 <p align="center">
-  <b>Node 20+</b> · <b>no dependencies</b> · <b>runs on 127.0.0.1 only</b> · <b>your subscription, never an API key</b> · <b>MIT</b>
+  <b>Node 20+</b> · <b>no dependencies</b> · <b>runs on 127.0.0.1 only</b> · <b>your subscription, never an API key</b> · <b>Apache 2.0</b>
 </p>
 
 ## Run it
@@ -199,4 +199,4 @@ docs/   screenshots and recordings
 
 ## License
 
-MIT
+Apache 2.0. See [LICENSE](LICENSE).
