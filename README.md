@@ -170,16 +170,6 @@ The server end to end, with scripted engines: no subscription is touched.
 - Nobody pushes. Everyone is told to stay on their branch, and a merge happens only when you press the button.
 - A merge that would conflict is undone before anything changes in your project.
 
-## How it is drawn
-
-<img src="docs/logo.png" alt="The Cubicle mark" align="right" width="150">
-
-Everything is painted in tones and then ordered-dithered onto one of two ramps
-(`web/pixel.js`): lawn green for what grows, warm cream for what is built and for
-people. In-between tones become dot patterns. The only other colour is the yellow
-for "this needs you". No images, no fonts, no libraries: the art is code, and so
-are the animations above (recorded from the page itself).
-
 ## Layout
 
 ```
