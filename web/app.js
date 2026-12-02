@@ -569,20 +569,23 @@ window.Cubicle.connect().then(function (source) {
         h('b', null, inline(t.title)),
         t.by && t.by !== 'you' && t.state !== 'done' ? cap(t.state === 'idea' ? 'their own idea' : `from ${t.by}`) : null,
         (() => { const twin = t.like && t.state !== 'done' && all.find((x) => x.id === t.like && x.state !== 'done'); const who = twin && source.get(twin.owner); return twin ? h('p', { class: 'twin' }, `Looks like ${who ? who.name + "'s" : 'another'} task: ${twin.title}`) : null; })(),
+        t.state === 'waiting' && t.waitsFor ? h('p', { class: 'twin' }, `Waits its turn: ${t.waitsFor.map((w) => `${w.name} is working on ${w.files.join(', ')}`).join('; ')}. It starts by itself.`) : null,
+        t.state === 'doing' && t.stage === 'planning' ? cap('looking at which files it needs') : t.state === 'doing' && t.files && t.files.length ? cap(`files: ${t.files.join(', ')}`) : null,
         t.result && t.state !== 'done' ? md(t.result) : null,
         rev ? h('p', { class: 'verdict ' + rev.state }, h('b', null, by ? by.name : 'The tester'), rev.state === 'pending' ? ' is looking at it' : rev.state === 'approve' ? ` approves. ${rev.text}` : ` wants changes: ${rev.text}`) : null,
         t.state === 'review' ? h('input', { id: 'note-' + t.id, class: 'task-note', placeholder: 'what to change, if you send it back', value: (document.getElementById('note-' + t.id) || {}).value || '' }) : null,
         t.state === 'idea' ? h('div', { class: 'actions' }, act(t, 'Do it', { action: 'accept' }), act(t, 'No', { action: 'drop' }, true))
           : t.state === 'todo' ? h('div', { class: 'actions' }, cap('give it to'), makers.map((e) => h('button', { class: 'who-chip', type: 'button', title: e.name, onclick: () => source.moveTask({ id: t.id, action: 'take', owner: e.id }) }, C.portrait(e.look, 2))), act(t, 'remove', { action: 'drop' }, true))
             : t.state === 'review' ? h('div', { class: 'actions' }, act(t, 'Good', { action: 'approve' }), act(t, 'Send it back', () => ({ action: 'back', note: (document.getElementById('note-' + t.id) || {}).value }), true))
-              : t.state === 'done' ? h('div', { class: 'actions' }, act(t, 'clear', { action: 'drop' }, true)) : null);
+              : t.state === 'waiting' ? h('div', { class: 'actions' }, act(t, 'remove', { action: 'drop' }, true))
+                : t.state === 'done' ? h('div', { class: 'actions' }, act(t, 'clear', { action: 'drop' }, true)) : null);
     };
     const cell = (list, empty) => h('div', { class: 'cell' }, list.length ? list.map(note) : empty ? h('span', { class: 'none' }, empty) : null);
     const all = tasks || [], of = (id, ...states) => all.filter((t) => t.owner === id && states.includes(t.state));
     const lane = (e) => h('div', { class: 'lane' },
       h('button', { class: 'lane-who', type: 'button', title: `Go to ${e.name}'s desk`, onclick: () => { closeSheet(); view.walkToSeat(e.seat, true); } },
         C.portrait(e.look, 3), h('span', null, h('b', null, e.name), cap(e.title.toLowerCase()), h('small', { class: 'is-' + e.status }, e.status === 'working' ? e.activity || 'working' : e.status === 'blocked' ? 'needs your OK' : e.status === 'needs_you' ? 'waiting for you' : e.status === 'error' ? 'stopped on an error' : 'free'))),
-      cell(of(e.id, 'idea', 'todo')), cell(of(e.id, 'doing')), cell(of(e.id, 'review')), cell(of(e.id, 'done').slice(-3)));
+      cell(of(e.id, 'idea', 'todo', 'waiting')), cell(of(e.id, 'doing')), cell(of(e.id, 'review')), cell(of(e.id, 'done').slice(-3)));
     const loose = all.filter((t) => t.state === 'todo' && !t.owner);
     const draft = document.getElementById('task-new'), typing = draft && document.activeElement === draft, was = draft ? draft.value : '', notes = [...document.querySelectorAll('.task-note')].map((n) => [n.id, n.value, document.activeElement === n]);
     const box = h('input', { id: 'task-new', placeholder: 'Write something to do, press Enter', autocomplete: 'off', value: was });

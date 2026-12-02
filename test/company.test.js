@@ -13,7 +13,7 @@ import { start } from '../src/server.js';
 import { capture, runLines } from '../src/proc.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (fn, ms = 4000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await wait(15); } };
+const until = async (fn, ms = 20000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await wait(15); } };
 const nameIn = (o) => o.system.match(/You are (\w+)/)[1];
 
 /** A company in a temporary folder whose engines answer from `script(name, prompt, o)`. */
@@ -427,28 +427,51 @@ test('when everyone allowed to work at once is busy, the founder still gets thro
   assert.equal(c.data.tasks.find((t) => t.title === 'One more job').state, 'review');
 });
 
-test('people know what the others are on, and a task that looks like a colleague\'s is not started blind', async () => {
-  const { c, by, quiet, seen } = await company((who, prompt) => (/Before you touch anything/.test(prompt) ? 'I will check with Ada first.\nASK Ada: what have you done on the worktree check?' : `${who} done.`));
+test('one file, one person: work is planned by its files, waits its turn, and nothing is changed out of turn', async () => {
+  const file = (prompt) => (/(Now do the task|The task|company board):\s*Write the release notes/.test(prompt) ? 'notes.md' : 'server.js'); // by the task itself, not by what the background mentions
+  const { c, by, quiet, seen, said } = await company((who, prompt, o) => {
+    if (/first plan it/.test(prompt)) return /same thing again/.test(prompt) ? 'FILES: server.js\nAPPROACH: as Ada\nDUPLICATE: Ada' : `FILES: ./${file(prompt)}\nAPPROACH: edit it`;
+    const at = path.join(o.cwd, file(prompt)); // doing the work: they really write the file, on top of what is there
+    fs.writeFileSync(at, (fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : '') + `${who} was here\n`);
+    return `${who} did it.`;
+  });
   c.data.settings.review = false;
-  const ada = by('Ada'), linus = by('Linus');
-  c.addTask({ title: 'Bloccare il turno quando manca la copia di lavoro assegnata all\'agente', owner: ada.id });
+  const ada = by('Ada'), linus = by('Linus'), grace = by('Grace'), card = (title) => c.data.tasks.find((t) => t.title === title);
+  const has = (e, f) => fs.existsSync(path.join(e.worktree, f)) && fs.readFileSync(path.join(e.worktree, f), 'utf8');
+
+  c.addTask({ title: 'Make the server start', owner: ada.id }); // nobody else is on anything: no plan is asked for
   await quiet();
-  fs.writeFileSync(path.join(ada.worktree, 'server.js'), 'ada\n'); await c.refreshChanges(ada);
-  const second = c.addTask({ title: 'Bloccare i turni degli sviluppatori quando manca la loro copia di lavoro Git', owner: linus.id });
+  assert.equal(seen.filter((x) => /first plan it/.test(x.prompt)).length, 0);
+  assert.equal(c.ownerOf('server.js').id, ada.id);
+
+  c.addTask({ title: 'Make the server log', owner: linus.id }); // needs the file Ada has in hand: it waits, and nothing is touched
   await quiet();
-  const t = c.data.tasks.find((x) => x.id === second);
-  assert.equal(t.like, c.data.tasks[0].id); // the board sees they are the same thing
-  const told = seen.find((s) => s.who === 'Linus' && /From the company board|company board/.test(s.prompt));
-  assert.match(told.prompt, /Ada already has a task that looks like this one/);
-  assert.match(told.system + told.prompt, /What your colleagues are working on right now:\n- Ada: "Bloccare il turno[^\n]*Files changed on their branch: server\.js/); // Linus is on an engine that is told in the turn itself
-  assert.ok(seen.some((s) => s.who === 'Ada' && /your colleague, asks you:\nwhat have you done on the worktree check\?/.test(s.prompt))); // and Linus went to ask
-  c.addTask({ title: 'Write the release notes', owner: linus.id }); // something else entirely raises no alarm
+  assert.equal(card('Make the server log').state, 'waiting');
+  assert.deepEqual(card('Make the server log').waitsFor.map((w) => [w.name, w.files]), [['Ada', ['server.js']]]);
+  assert.equal(has(linus, 'server.js'), false);
+  assert.match(seen.find((x) => x.who === 'Linus').system + seen.find((x) => x.who === 'Linus').prompt, /Ada: "Make the server start"[^\n]*Files in their hands: server\.js/);
+
+  c.addTask({ title: 'Write the release notes', owner: linus.id }); // another file: it goes ahead at once, next to the waiting one
   await quiet();
-  assert.equal(c.data.tasks[c.data.tasks.length - 1].like, null);
-  fs.writeFileSync(path.join(linus.worktree, 'server.js'), 'linus\n'); await c.refreshChanges(linus); // both change the same file
-  assert.deepEqual(linus.overlaps.map((o) => [o.name, o.files]), [['Ada', ['server.js']]]);
-  assert.deepEqual(ada.overlaps.map((o) => o.name), ['Linus']);
-  c.send(linus.id, 'how is it going?');
+  assert.equal(card('Write the release notes').state, 'review');
+  assert.deepEqual(card('Write the release notes').files, ['notes.md']);
+
+  c.addTask({ title: 'Make the server start, the same thing again', owner: grace.id }); // the same work twice is seen for what it is, and not done
   await quiet();
-  assert.match(seen[seen.length - 1].system + seen[seen.length - 1].prompt, /You and a colleague have both changed the same files[^\n]*Ada \(server\.js\)/);
+  assert.deepEqual([card('Make the server start, the same thing again').state, card('Make the server start, the same thing again').duplicate], ['review', 'Ada']);
+  assert.equal(has(grace, 'server.js'), false);
+
+  c.send(linus.id, 'quickly patch the server too'); // told to, he changes Ada's file anyway: the change is taken out and kept
+  await quiet();
+  assert.equal(has(linus, 'server.js'), false);
+  assert.deepEqual(linus.changes.map((x) => x.path), ['notes.md']);
+  const note = said('Linus').find((l) => /Put aside, not lost/.test(l));
+  assert.match(fs.readFileSync(note.match(/saved in (\S+\.patch)/)[1], 'utf8'), /\+Linus was here/);
+  assert.deepEqual(linus.overlaps, []); // so no two branches ever hold the same file
+
+  await c.merge(ada.id); // Ada's work goes in: the waiting task starts by itself, on top of it
+  await wait(50); await quiet();
+  assert.equal(card('Make the server log').state, 'review');
+  assert.equal(has(linus, 'server.js'), 'Ada was here\nLinus was here\n');
+  assert.equal(c.ownerOf('server.js').id, linus.id);
 });

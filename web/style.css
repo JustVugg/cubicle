@@ -159,6 +159,7 @@ button.lane-who:hover .portrait { outline: 3px solid var(--accent); }
 .pin p { margin: 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .pin.is-idea { background: none; outline: 2px dashed #cdbf9c; outline-offset: -2px; }
 .pin.is-doing { background: var(--tint); }
+.pin.is-waiting { background: none; outline: 2px solid var(--tint); outline-offset: -2px; }
 .pin.is-review { background: var(--accent); }
 .pin.is-done { background: none; padding: 2px 0; }
 .pin.is-done > b { font-weight: 400; color: var(--muted); text-decoration: line-through; }

@@ -156,7 +156,7 @@ export class Company extends EventEmitter {
       handbook: this.handbook,
       usage: { today: this.data.usage[today()] || {}, days: this.data.usage },
       notices: Object.entries(this.notices).filter(([, n]) => n.until > Date.now()).map(([engine, n]) => ({ engine, text: n.text, until: n.until })),
-      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, toldDay, freeSince, breakIn, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
+      employees: this.data.employees.map(({ sessionId, allowed, base, fork, worktree, brief, told, toldDay, freeSince, breakIn, touched, ...pub }) => ({ ...pub, where: this.whereabouts(pub, true), folder: worktree || this.data.company?.project || null })),
       decks: this.data.decks.filter((d) => this.get(d.by)),
       meeting: this.meeting && { ...this.meeting, thinking: this.data.employees.filter((e) => { const rt = this.runtime(e.id); return (rt.task && rt.task.meeting) || rt.queue.some((t) => t.meeting); }).map((e) => e.id) },
     };
@@ -302,6 +302,8 @@ export class Company extends EventEmitter {
       changes.push({ path: file, add: count, del: 0 });
     }
     e.changes = changes.slice(0, 80);
+    const was = e.touched || {}, at = this.at || Date.now();
+    e.touched = Object.fromEntries(e.changes.map((c) => [c.path, was[c.path] || at])); // when each file first changed on this branch
     this.findOverlaps();
   }
 
@@ -325,8 +327,8 @@ export class Company extends EventEmitter {
     for (const x of this.data.employees) {
       if (x.id === e.id) continue;
       const jobs = this.data.tasks.filter((t) => t.owner === x.id && (t.state === 'doing' || t.state === 'review')).map((t) => `"${short(t.title, 90)}"${t.state === 'review' ? ' (finished, not merged yet)' : ''}`);
-      const files = (x.changes || []).map((c) => c.path).slice(0, 8);
-      if (jobs.length || files.length) rows.push(`- ${x.name}: ${jobs.length ? jobs.join('; ') : 'no task from the board'}${files.length ? `. Files changed on their branch: ${files.join(', ')}` : ''}`);
+      const files = [...new Set([...(x.changes || []).map((c) => c.path), ...this.data.tasks.filter((t) => t.owner === x.id && t.claimedAt && (t.state === 'doing' || t.state === 'review')).flatMap((t) => t.files || [])])].slice(0, 10);
+      if (jobs.length || files.length) rows.push(`- ${x.name}: ${jobs.length ? jobs.join('; ') : 'no task from the board'}${files.length ? `. Files in their hands: ${files.join(', ')}` : ''}`);
     }
     const clash = (e.overlaps || []).map((o) => `${o.name} (${o.files.join(', ')})`);
     return (rows.length ? `What your colleagues are working on right now:\n${rows.join('\n')}` : '')
@@ -461,6 +463,7 @@ export class Company extends EventEmitter {
   /** Time passes. People with nothing to do take a break now and then, alone or with a colleague, and come back. */
   tick(now = Date.now()) {
     if (!this.data.company) return;
+    if (this.data.tasks.some((t) => t.state === 'waiting')) this.release();
     this.at = now;
     let moved = false;
     const free = (e) => (e.status === 'idle' || e.status === 'needs_you') && !this.runtime(e.id).running && !this.runtime(e.id).queue.length && !(this.meeting && this.meeting.attendees.includes(e.id));
@@ -527,9 +530,134 @@ export class Company extends EventEmitter {
   }
 
   startTask(t, e) {
-    Object.assign(t, { state: 'doing', owner: e.id, review: null });
+    Object.assign(t, { state: 'doing', owner: e.id, review: null, claimedAt: null, waitsFor: null, duplicate: null });
     this.log(e.id, { kind: 'assigned', from: 'the board', text: t.title });
-    this.enqueue(e, { from: 'board', taskId: t.id, prompt: `A task for you, from the company board:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\nDo it. When it is done, say in two or three lines what you did and how the founder can check it.${this.overlapNote(e, t)}` });
+    if (e.worktree && this.needsPlan(e)) return this.plan(t, e);
+    this.begin(t, e, `A task for you, from the company board:\n${t.title}${t.detail ? '\n' + t.detail : ''}\n\nDo it. When it is done, say in two or three lines what you did and how the founder can check it.${this.overlapNote(e, t)}`);
+  }
+
+  // ------------------------------------------------- one file, one person
+  // Two people never change the same file at the same time. It is not left
+  // to goodwill: before work starts its files are named and checked, and
+  // whatever is changed out of turn is put aside. Nobody has to talk for it.
+
+  /** Is anyone else in the middle of something? Alone, there is nothing to collide with and no plan is asked for. */
+  needsPlan(e) {
+    return this.data.employees.some((x) => x.id !== e.id && x.branch && ((x.changes || []).length || this.data.tasks.some((t) => t.owner === x.id && (t.state === 'doing' || t.state === 'review' || t.state === 'waiting'))));
+  }
+
+  /** Whose a file is right now: whoever claimed it for work in progress, or changed it on their branch, first. Null when it is free. */
+  ownerOf(file) {
+    let best = null;
+    const take = (id, t) => { if (id && this.get(id) && (!best || t < best.t)) best = { id, t }; };
+    for (const t of this.data.tasks) if (t.claimedAt && (t.state === 'doing' || t.state === 'review') && (t.files || []).includes(file)) take(t.owner, t.claimedAt);
+    for (const x of this.data.employees) if (x.touched && x.touched[file] && (x.changes || []).some((c) => c.path === file)) take(x.id, x.touched[file]);
+    return best ? this.get(best.id) : null;
+  }
+
+  /** The files of a list that are in someone else's hands, by person. */
+  heldFrom(e, files) {
+    const by = new Map();
+    for (const f of files) { const o = this.ownerOf(f); if (o && o.id !== e.id) by.set(o.id, [...(by.get(o.id) || []), f]); }
+    return [...by].map(([id, list]) => ({ id, name: this.get(id).name, files: list }));
+  }
+
+  /** First turn of a task, read-only: which files, and is it already being done? One request that saves a lot of them. */
+  plan(t, e) {
+    t.stage = 'planning';
+    this.enqueue(e, { from: 'board', taskId: t.id, plan: true, prompt: [
+      'A task for you, from the company board. Do not start it yet and do not change anything: first plan it.',
+      `The task: ${t.title}${t.detail ? '\n' + t.detail : ''}`,
+      'Look at the project, and at your background: it lists what each colleague is working on and the files they have changed.',
+      'Then answer with these lines and nothing else:',
+      'FILES: <every file you will change or create, as paths from the top of the project, separated by commas>',
+      'APPROACH: <one line: how you will do it>',
+      'DUPLICATE: <the name of the colleague whose task already does what this one asks. Leave this line out unless it really is the same work>',
+    ].join('\n') });
+  }
+
+  /** The plan came back: stop a duplicate, wait for files in other hands, or begin. */
+  planned(e, task, answer) {
+    const t = this.data.tasks.find((x) => x.id === task.taskId);
+    Object.assign(e, { status: 'idle', activity: '' });
+    if (!t || t.owner !== e.id || t.state !== 'doing') return;
+    t.stage = null;
+    const dup = answer.match(/^\s*DUPLICATE:\s*([^\n<]+?)\s*$/mi), who = dup && this.data.employees.find((x) => x.id !== e.id && dup[1].toLowerCase().includes(x.name.toLowerCase()));
+    if (who) { // the same work twice: it is not done, and the founder is told
+      Object.assign(t, { state: 'review', duplicate: who.name, result: `Not started. ${e.name} looked and found that ${who.name} is already doing this.` });
+      this.log(e.id, { kind: 'note', text: `${e.name} did not start "${short(t.title, 80)}": ${who.name} is already doing it.` });
+      return Object.assign(e, { status: 'needs_you', activity: `Same work as ${who.name}'s: not started` });
+    }
+    const named = answer.match(/^\s*FILES:\s*(.+)$/mi), how = answer.match(/^\s*APPROACH:\s*(.+)$/mi);
+    t.files = named ? [...new Set(named[1].split(',').map((f) => f.trim().replace(/^[`'"]+|[`'"]+$/g, '').replace(/^\.\//, '')).filter((f) => f && !f.includes('..') && !f.startsWith('/') && f.length < 200))].slice(0, 24) : [];
+    t.approach = how ? text(how[1], 200).trim() : '';
+    this.log(e.id, { kind: 'tool', text: t.files.length ? `planned: ${t.files.join(', ')}${t.approach ? ' · ' + t.approach : ''}` : 'planned, without naming files' });
+    this.tryBegin(t, e);
+  }
+
+  /** Begin, unless a file of the plan is in someone else's hands: then the task waits its turn, with nothing changed. */
+  tryBegin(t, e) {
+    const held = this.heldFrom(e, t.files || []);
+    if (held.length) {
+      const was = t.state;
+      Object.assign(t, { state: 'waiting', waitsFor: held, claimedAt: null });
+      if (was !== 'waiting') this.log(e.id, { kind: 'note', text: `"${short(t.title, 70)}" waits: ${held.map((h) => `${h.name} is working on ${h.files.join(', ')}`).join('; ')}. It starts by itself when that is merged.` });
+      return false;
+    }
+    this.begin(t, e, [
+      `Now do the task: ${t.title}${t.detail ? '\n' + t.detail : ''}`,
+      t.files && t.files.length ? `You said you would change: ${t.files.join(', ')}. Those files are yours for this task and nobody else will touch them. Keep to them: if you find you need another file, say which one on a last line (QUESTION: ...) and stop, do not change it.` : '',
+      t.aside ? `Earlier you changed files that a colleague had in hand, and that change was put aside. It is saved as a patch at ${t.aside}: their work is in the project now, so apply your change again on top of it (git apply --3way, or by hand).` : '',
+      'When it is done, say in two or three lines what you did and how the founder can check it.',
+    ].filter(Boolean).join('\n'));
+    return true;
+  }
+
+  begin(t, e, prompt) {
+    Object.assign(t, { state: 'doing', claimedAt: this.at || Date.now(), waitsFor: null });
+    this.enqueue(e, { from: 'board', taskId: t.id, prompt });
+  }
+
+  /** Something was merged or dropped: tasks that were waiting for those files get their turn, on top of the project as it is now. */
+  async release() {
+    if (this.releasing) return;
+    this.releasing = true; this.settling = (this.settling || 0) + 1;
+    try {
+      for (const t of this.data.tasks.filter((x) => x.state === 'waiting')) {
+        const e = this.get(t.owner), rt = e && this.runtime(e.id);
+        if (!e) { Object.assign(t, { state: 'todo', owner: null, waitsFor: null }); continue; }
+        if (rt.running || rt.queue.length || this.heldFrom(e, t.files || []).length) { t.waitsFor = this.heldFrom(e, t.files || []); continue; }
+        if (e.worktree && !(await git(e.worktree, 'status', '--porcelain')).out) { // bring their copy up to date first: nothing of theirs overlaps, so it goes in clean
+          const head = (await git(this.data.company.project, 'rev-parse', 'HEAD')).out;
+          const got = await git(e.worktree, ...(await signer(e.worktree)), 'merge', '--no-edit', '-q', head);
+          if (!got.ok) await git(e.worktree, 'merge', '--abort');
+          await this.refreshChanges(e);
+        }
+        if (this.tryBegin(t, e)) this.log(e.id, { kind: 'note', text: `"${short(t.title, 70)}" can start now.` });
+      }
+    } finally { this.releasing = false; this.settling--; this.save(); this.changed(); }
+  }
+
+  /** Changes to files that are in someone else's hands are taken out of the branch and kept as a patch. */
+  async setAside(e, card) {
+    if (!e.worktree || !fs.existsSync(e.worktree)) return [];
+    const held = this.heldFrom(e, (e.changes || []).map((c) => c.path));
+    if (!held.length) return [];
+    const files = held.flatMap((h) => h.files), dir = path.join(this.dir, 'aside');
+    fs.mkdirSync(dir, { recursive: true });
+    const patch = path.join(dir, `${slug(e.name)}-${Date.now()}.patch`);
+    await git(e.worktree, 'add', '-A', '--', ...files);
+    fs.writeFileSync(patch, (await git(e.worktree, 'diff', '--cached', '--binary', e.fork, '--', ...files)).out + '\n');
+    for (const f of files) { // back to what the project has
+      if ((await git(e.worktree, 'cat-file', '-e', `${e.fork}:${f}`)).ok) await git(e.worktree, 'checkout', e.fork, '--', f);
+      else { await git(e.worktree, 'rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', f); fs.rmSync(path.join(e.worktree, f), { force: true }); }
+    }
+    if ((await git(e.worktree, 'status', '--porcelain', '--', ...files)).out) await git(e.worktree, ...(await signer(e.worktree)), 'commit', '-q', '-m', `Set aside changes to ${short(files.join(', '), 50)}`, '--', ...files);
+    await this.refreshChanges(e);
+    const why = held.map((h) => `${h.files.join(', ')} (${h.name} is working on ${h.files.length === 1 ? 'it' : 'them'})`).join('; ');
+    this.log(e.id, { kind: 'note', text: `Put aside, not lost: ${e.name}'s changes to ${why}. They are saved in ${patch} and are done again once that work is merged.` });
+    if (card) Object.assign(card, { state: 'waiting', claimedAt: null, waitsFor: held, aside: patch, files: [...new Set([...(card.files || []), ...files])] });
+    return files;
   }
 
   /** The founder moves a card: 'take' (give it to someone), 'approve', 'back' (with a word on why) or 'drop'. */
@@ -539,15 +667,17 @@ export class Company extends EventEmitter {
     const e = this.get(t.owner);
     if (action === 'drop') this.data.tasks = this.data.tasks.filter((x) => x !== t);
     else if (action === 'approve') Object.assign(t, { state: 'done', doneAt: Date.now() });
-    else if (action === 'take' && this.get(owner) && (t.state === 'todo' || t.state === 'idea')) this.startTask(t, this.get(owner));
+    else if (action === 'take' && this.get(owner) && (t.state === 'todo' || t.state === 'idea' || t.state === 'waiting')) this.startTask(t, this.get(owner));
     else if (action === 'accept' && t.state === 'idea') { if (e) this.startTask(t, e); else Object.assign(t, { state: 'todo', owner: null }); } // their own idea: theirs to do
     else if (action === 'back' && e) {
       const why = text(note, 1000).trim() || (t.review && t.review.state === 'changes' ? t.review.text : '');
       Object.assign(t, { state: 'doing', review: null });
       this.log(e.id, { kind: 'you', text: `Sent back: ${t.title}${why ? '. ' + why : ''}` });
+      t.claimedAt = t.claimedAt || Date.now();
       this.enqueue(e, { from: 'you', taskId: t.id, prompt: `The founder looked at your work on "${t.title}" and sent it back.${why ? '\nWhat has to change: ' + why : ''}\n\nFix it, then say in two or three lines what you changed.` });
     }
     this.save(); this.changed();
+    this.release();
   }
 
   /** Work is finished: if there is a tester, they look at it before the founder does. */
@@ -638,6 +768,8 @@ export class Company extends EventEmitter {
       if (made.ok) {
         done('done', `You merged ${e.branch} into ${into}.`);
         for (const x of this.data.employees) await this.refreshChanges(x);
+        for (const t of this.data.tasks) if (t.owner === e.id && t.state === 'review') t.merged = true; // its files are in the project now
+        setImmediate(() => this.release());
         return;
       }
       const clash = lines((await git(co.project, 'diff', '--name-only', '--diff-filter=U')).out);
@@ -840,7 +972,7 @@ export class Company extends EventEmitter {
       'You live here. Everyone at the company has a room of their own on the campus, above the offices: this is home, nobody goes anywhere in the evening and nobody has anywhere else to go back to. You still have a past, a family somewhere, things you care about. Small details about your life are yours to make up the first time someone asks, as long as they fit who you are and you keep to them afterwards. Answer personal questions the way a person would: briefly, to the point of what was asked.',
       'Your memory outlasts this conversation only through what you choose to keep. When the founder tells you something about themselves, or you say something new about your own life, end your reply with a line of this form (work facts go in the handbook with NOTE, not here):', 'REMEMBER: <one fact, in one line>',
       'Your colleagues are people too and you have opinions about them, which change with what happens. When your opinion of one has really changed, you may record it with a last line: FEEL <name>: <what you think of them now, in a few words>',
-      'You are one of several people working on the same project at the same time. You are told, as background, what each colleague is working on and which files they have changed. Read it before you start anything. Never start work a colleague is already doing, and never rewrite on your own a part they are changing: go and talk to them first (ASK <name>: ... to ask, TELL <name>: ... to tell), agree who does what, and build on what they did. If a task you are given turns out to be a duplicate of theirs, do not do it: tell the founder.',
+      'You are one of several people working on the same project at the same time. You are told, as background, what each colleague is working on and which files are in their hands. The rule of the house is one file, one person: do not change a file that is in a colleague\'s hands. If you do, your change is taken out and kept aside until their work is merged, so it only costs you time. When your work needs such a file, say so and stop: your task then waits and starts again by itself. You do not need to ask anyone for this; talk to a colleague (ASK <name>: ...) only when you need to know something from them.',
       'Have initiative. If something is unclear, or you would have to guess what the founder wants, do not guess: ask them, with a last line of this form, and stop there:', 'QUESTION: <one clear question>',
       'And when you see something worth doing that nobody asked for (a bug, a risk, the obvious next step), propose it with a line of this form; it goes on the board for the founder to accept:', 'PROPOSE: <the task, in one line>');
     lines.push('When you learn something everyone here should know from now on (a decision the founder made, how something is built, run or tested), end your reply with a line of this form and it goes into the handbook:', 'NOTE: <the fact, in one line>');
@@ -879,14 +1011,14 @@ export class Company extends EventEmitter {
     if ((task.taskId || task.reviewOf || task.meeting) && e.doing) this.go(e, 'desk'); // real work, or a meeting: back inside
     if (task.taskId) { const t = this.data.tasks.find((x) => x.id === task.taskId); if (t) this.diary(e, `worked on: ${t.title}`); }
     this.changed();
-    const quiet = task.meeting || e.role === 'secretary'; // their words are tidied before anyone sees them
+    const quiet = task.meeting || task.plan || e.role === 'secretary'; // their words are tidied before anyone sees them
     const said = [];
     let res = null, failure = null;
     try {
       res = await ENGINES[e.engine].run({
         // A long conversation pulls harder than standing instructions: when who they are has changed, say so in the turn itself.
         prompt: (e.sessionId && e.told && e.told !== mark ? 'A word from the company before the founder speaks: who you are here has been set out again in your instructions. Read it as if for the first time. Anything you said earlier in this conversation that goes against it (for instance that you are only an assistant, or that you cannot get up from your desk) was a mistake and no longer holds; do not repeat it and do not apologise for it.\n\n' : '') + (retell ? `(${background})\n\n` : '') + task.prompt,
-        cwd: this.folderOf(e), home: this.dir, model: e.model, permission: task.meeting || e.role === 'secretary' ? 'ask' : e.permission,
+        cwd: this.folderOf(e), home: this.dir, model: e.model, permission: task.meeting || task.plan || e.role === 'secretary' ? 'ask' : e.permission,
         sessionId: e.sessionId, system: ENGINES[e.engine].standing && !task.meeting ? `${system}\n\n${background}` : system, remind: !ENGINES[e.engine].standing && e.told !== mark, allowed: [...this.houseRules(e), ...e.allowed, ...(task.allowed || [])], signal: ctl.signal,
         onEvent: (ev) => {
           if (ev.type === 'text') { said.push(ev.text); const words = tidy(ev.text); if (!quiet && words) this.log(e.id, { kind: 'agent', text: words }); }
@@ -899,6 +1031,7 @@ export class Company extends EventEmitter {
     this.settling = (this.settling || 0) + 1; // the turn is over, what follows from it is not yet
     try { await this.after(e, task, res, failure, { said, before, mark, retell, dayMark }); } finally { this.settling--; }
     this.save(); this.changed(); this.pump();
+    this.release(); // files may have come free
   }
 
   /** What a finished turn leads to: who is told, what moves on the board, what is kept. */
@@ -941,6 +1074,8 @@ export class Company extends EventEmitter {
         if (words && !/^pass[.!]?$/i.test(words)) m.log.push({ t: Date.now(), who: e.id, slide: m.slide, text: short(words, 900), todo: (m.todo || {})[e.id] || null });
       }
       Object.assign(e, before.status === 'working' ? { status: 'idle', activity: '' } : before);
+    } else if (task.plan) {
+      this.planned(e, task, answer);
     } else {
       const deck = this.takeDeck(e, answer), words = tidy(answer);
       this.takeNotes(e, answer); this.takeMemories(e, answer); this.takeFeelings(e, answer);
@@ -970,11 +1105,15 @@ export class Company extends EventEmitter {
       if (e.role === 'secretary') this.handOut(e, words);
       const asked = e.role === 'secretary' || res.denials.length ? [] : this.askColleagues(e, answer, task);
       const card = task.taskId && this.data.tasks.find((x) => x.id === task.taskId);
+      if (!task.thenMerge) await this.commitFor(e, task);
+      await this.refreshChanges(e);
+      const strays = res.denials.length || task.thenMerge ? [] : await this.setAside(e, card && card.state === 'doing' ? card : null); // nobody keeps a change to a file that is in other hands
       if (res.denials.length) {
         e.pending = res.denials.map((d) => this.request(d));
         Object.assign(e, { status: 'blocked', activity: 'Needs your OK' });
       } else if (asked.length) Object.assign(e, { status: 'idle', activity: `Waiting for ${asked.map((x) => x.name).join(' and ')}` });
       else if (task.answerTo || task.reviewOf || task.visitFrom) Object.assign(e, before.status === 'working' ? { status: 'idle', activity: '' } : before); // that was for a colleague, not for the founder
+      else if (strays.length) Object.assign(e, { status: 'needs_you', activity: `Waits for a colleague: ${short(strays.join(', '), 50)}` });
       else Object.assign(e, { status: 'needs_you', activity: e.question ? `Asks: ${short(e.question, 70)}` : deck ? 'Has something to show you' : short(words.split('\n')[0], 80) || 'Done' });
       if (task.answerTo && this.get(task.answerTo)) { // a colleague asked: the answer goes back to them and they carry on
         const asker = this.get(task.answerTo);
@@ -988,14 +1127,12 @@ export class Company extends EventEmitter {
         if (dev) { this.tie(dev, e, ok ? 1 : -1, ok ? `${e.name} approved your work on "${short(t.title, 50)}"` : `${e.name} sent back your work on "${short(t.title, 50)}"`); this.tie(e, dev, ok ? 1 : 0, ok ? `${dev.name}'s work on "${short(t.title, 50)}" was good` : `${dev.name}'s work on "${short(t.title, 50)}" needed changes`); }
         if (t && t.review) t.review = { by: e.id, state: v && v[1].toUpperCase() === 'APPROVE' ? 'approve' : 'changes', text: short(v && v[2] ? v[2] : words.replace(/^\s*VERDICT:.*$/im, ''), 600) };
       }
-      if (card && card.state === 'doing' && !res.denials.length && !asked.length) { card.result = short(words, 700); card.state = 'review'; await this.reviewBy(e, card); }
+      if (card && card.state === 'doing' && !res.denials.length && !asked.length && !e.question) { card.result = short(words, 700); card.state = 'review'; await this.reviewBy(e, card); }
       if (task.reportTo && !asked.length && this.get(task.reportTo)) {
         const sec = this.get(task.reportTo);
         this.log(sec.id, { kind: 'report', text: e.status === 'blocked' ? `${e.name} is waiting for your OK on a command.` : `${e.name} finished: ${short(answer, 400)}` });
         if (sec.status === 'idle') Object.assign(sec, { status: 'needs_you', activity: `${e.name} reported back` });
       }
-      if (!task.thenMerge) await this.commitFor(e, task);
-      await this.refreshChanges(e);
       if (task.thenMerge && !res.denials.length) { this.save(); await this.merge(e.id); }
     }
   }

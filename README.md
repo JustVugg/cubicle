@@ -74,6 +74,7 @@ Every person has a job, a face, an engine and a model of their own. Write to the
 - **Your OK first.** A command that needs permission stops and waits: allow once, always, or no.
 - **A secretary who hands out the work.** Ask her for something big; she splits it, assigns the parts, and the reports come back to her desk.
 - **See what they did.** Click a changed file and read the change. Run the project's own tests on their branch before anything is merged.
+- **One file, one person.** When more than one person has work in hand, a task starts with a short, read-only plan: which files it needs, and whether a colleague is already doing the same thing. A duplicate is not started. A task that needs a file in someone else's hands waits its turn and starts by itself once that work is merged, on top of it. A change made out of turn is taken out of the branch and kept as a patch. So two branches never hold the same file, and nobody has to talk to make it so.
 - **Merge from the desk.** One button brings a branch into your project. If the project moved on in the same places, nothing is touched and you can ask the person to sort out the conflicts.
 - **They have a mind of their own.** When in doubt they ask you instead of guessing, they propose work nobody asked for, they ask each other, and if you invite one for a bike ride and they feel like it, they come.
 
